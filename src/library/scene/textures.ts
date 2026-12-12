@@ -1,0 +1,309 @@
+import * as THREE from "three";
+
+export const SERIF_DISPLAY = '"Cormorant Garamond", "EB Garamond", Georgia, serif';
+
+function canvas(w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d")!;
+  return { c, ctx };
+}
+
+function toTexture(c: HTMLCanvasElement, srgb = true) {
+  const t = new THREE.CanvasTexture(c);
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Loads an image texture; resolves to null if the file is missing. */
+export function loadTexture(url: string, repeat?: [number, number]): Promise<THREE.Texture | null> {
+  return new Promise((resolve) => {
+    new THREE.TextureLoader().load(
+      url,
+      (t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.anisotropy = 8;
+        if (repeat) {
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(repeat[0], repeat[1]);
+        }
+        resolve(t);
+      },
+      undefined,
+      () => resolve(null),
+    );
+  });
+}
+
+let leatherImage: HTMLImageElement | null = null;
+export function setLeatherImage(img: HTMLImageElement | null) {
+  leatherImage = img;
+}
+
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = "";
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = w;
+    } else line = test;
+  }
+  if (line) lines.push(line);
+  if (lines.length > maxLines) {
+    const kept = lines.slice(0, maxLines);
+    kept[maxLines - 1] = kept[maxLines - 1].replace(/\s*\S*$/, "") + "…";
+    return kept;
+  }
+  return lines;
+}
+
+const spineCache = new Map<string, THREE.Texture>();
+
+/** Book spine: tinted leather, gilt bands, and the title set vertically in gold. */
+export function spineTexture(color: string, title: string | null): THREE.Texture {
+  const key = `${color}|${title ?? ""}`;
+  const hit = spineCache.get(key);
+  if (hit) return hit;
+  const W = 96;
+  const H = 384;
+  const { c, ctx } = canvas(W, H);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, W, H);
+  if (leatherImage) {
+    ctx.globalCompositeOperation = "multiply";
+    ctx.globalAlpha = 0.55;
+    ctx.drawImage(leatherImage, 0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+  // rounded spine shading
+  const g = ctx.createLinearGradient(0, 0, W, 0);
+  g.addColorStop(0, "rgba(0,0,0,0.45)");
+  g.addColorStop(0.3, "rgba(255,255,255,0.10)");
+  g.addColorStop(0.55, "rgba(255,255,255,0.04)");
+  g.addColorStop(1, "rgba(0,0,0,0.5)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // gilt bands
+  const gold = "#d9b45a";
+  ctx.fillStyle = gold;
+  for (const y of [22, 32, H - 36, H - 26]) ctx.fillRect(6, y, W - 12, 3);
+  if (title) {
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = "#f0d58a";
+    ctx.shadowColor = "rgba(0,0,0,0.6)";
+    ctx.shadowBlur = 2;
+    let size = 30;
+    ctx.font = `600 ${size}px ${SERIF_DISPLAY}`;
+    let lines = wrapLines(ctx, title, H - 100, 2);
+    while (lines.some((l) => ctx.measureText(l).width > H - 100) && size > 16) {
+      size -= 2;
+      ctx.font = `600 ${size}px ${SERIF_DISPLAY}`;
+      lines = wrapLines(ctx, title, H - 100, 2);
+    }
+    if (lines.length === 2 && size > 24) {
+      size = 24;
+      ctx.font = `600 ${size}px ${SERIF_DISPLAY}`;
+      lines = wrapLines(ctx, title, H - 100, 2);
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const lh = size * 1.05;
+    lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * lh));
+    ctx.restore();
+  } else {
+    // blank book: a small gilt lozenge
+    ctx.save();
+    ctx.translate(W / 2, H / 2);
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeStyle = gold;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-8, -8, 16, 16);
+    ctx.restore();
+  }
+  const t = toTexture(c);
+  spineCache.set(key, t);
+  return t;
+}
+
+const coverCache = new Map<string, THREE.Texture>();
+/** Front/back cover: tinted leather with a gilt frame. */
+export function coverTexture(color: string): THREE.Texture {
+  const hit = coverCache.get(color);
+  if (hit) return hit;
+  const { c, ctx } = canvas(256, 320);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 256, 320);
+  if (leatherImage) {
+    ctx.globalCompositeOperation = "multiply";
+    ctx.globalAlpha = 0.55;
+    ctx.drawImage(leatherImage, 0, 0, 256, 320);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+  ctx.strokeStyle = "rgba(217,180,90,0.85)";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(18, 18, 220, 284);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(26, 26, 204, 268);
+  const t = toTexture(c);
+  coverCache.set(color, t);
+  return t;
+}
+
+/** Page-block edge texture: thin horizontal paper lines. */
+export function pageEdgeTexture(): THREE.Texture {
+  const { c, ctx } = canvas(64, 64);
+  ctx.fillStyle = "#e9dcc0";
+  ctx.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 2) {
+    ctx.fillStyle = `rgba(120,95,60,${0.08 + Math.random() * 0.1})`;
+    ctx.fillRect(0, y, 64, 1);
+  }
+  return toTexture(c);
+}
+
+/** Brass plaque with an engraved subject name, mounted on top of each bookcase. */
+export function signTexture(title: string, count: number, highlighted: boolean): THREE.Texture {
+  const W = 1024;
+  const H = 256;
+  const { c, ctx } = canvas(W, H);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, highlighted ? "#3b2a17" : "#2c1f12");
+  g.addColorStop(1, highlighted ? "#2a1c0e" : "#1d140b");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // brass frame
+  const brass = ctx.createLinearGradient(0, 0, W, H);
+  brass.addColorStop(0, "#b8913f");
+  brass.addColorStop(0.5, "#f3d68b");
+  brass.addColorStop(1, "#a07a2e");
+  ctx.strokeStyle = brass;
+  ctx.lineWidth = 14;
+  ctx.strokeRect(10, 10, W - 20, H - 20);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(30, 30, W - 60, H - 60);
+  ctx.fillStyle = brass;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  let size = 120;
+  ctx.font = `700 ${size}px ${SERIF_DISPLAY}`;
+  while (ctx.measureText(title).width > W - 140 && size > 50) {
+    size -= 6;
+    ctx.font = `700 ${size}px ${SERIF_DISPLAY}`;
+  }
+  ctx.shadowColor = highlighted ? "rgba(255,220,140,0.9)" : "rgba(0,0,0,0.7)";
+  ctx.shadowBlur = highlighted ? 24 : 4;
+  ctx.fillText(title, W / 2, H / 2 - 14);
+  ctx.shadowBlur = 0;
+  ctx.font = `500 34px ${SERIF_DISPLAY}`;
+  ctx.fillStyle = "rgba(243,214,139,0.75)";
+  ctx.fillText(count === 1 ? "1 book" : `${count} books`, W / 2, H - 58);
+  return toTexture(c);
+}
+
+/** Coffered stone vault, echoing the reference reading room. */
+export function cofferTexture(): THREE.Texture {
+  const S = 512;
+  const { c, ctx } = canvas(S, S);
+  ctx.fillStyle = "#cbb894";
+  ctx.fillRect(0, 0, S, S);
+  const pad = 46;
+  for (let i = 0; i < 5; i++) {
+    const inset = pad + i * 18;
+    const shade = 150 - i * 18;
+    ctx.fillStyle = `rgb(${shade + 40},${shade + 25},${shade})`;
+    ctx.fillRect(inset, inset, S - inset * 2, S - inset * 2);
+  }
+  ctx.strokeStyle = "rgba(255,245,220,0.35)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(pad, pad, S - pad * 2, S - pad * 2);
+  // rosette
+  ctx.fillStyle = "#d8c08a";
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#9c8352";
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(S / 2 + Math.cos(a) * 22, S / 2 + Math.sin(a) * 22, 8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // stone noise
+  for (let n = 0; n < 2500; n++) {
+    ctx.fillStyle = `rgba(60,45,25,${Math.random() * 0.06})`;
+    ctx.fillRect(Math.random() * S, Math.random() * S, 2, 2);
+  }
+  const t = toTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Long crimson runner for the central aisle. */
+export function rugTexture(): THREE.Texture {
+  const W = 256;
+  const H = 1024;
+  const { c, ctx } = canvas(W, H);
+  ctx.fillStyle = "#5e1414";
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#c79a45";
+  ctx.lineWidth = 6;
+  ctx.strokeRect(14, 14, W - 28, H - 28);
+  ctx.strokeStyle = "#2a0808";
+  ctx.lineWidth = 12;
+  ctx.strokeRect(30, 30, W - 60, H - 60);
+  ctx.fillStyle = "rgba(199,154,69,0.55)";
+  for (let y = 90; y < H - 60; y += 90) {
+    ctx.save();
+    ctx.translate(W / 2, y);
+    ctx.rotate(Math.PI / 4);
+    ctx.fillRect(-18, -18, 36, 36);
+    ctx.restore();
+  }
+  for (let n = 0; n < 5000; n++) {
+    ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.12})`;
+    ctx.fillRect(Math.random() * W, Math.random() * H, 1, 2);
+  }
+  return toTexture(c);
+}
+
+/** Soft radial gradient used for lamp light pools and glows. */
+export function radialTexture(inner: string, outer: string): THREE.Texture {
+  const { c, ctx } = canvas(256, 256);
+  const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, inner);
+  g.addColorStop(1, outer);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return toTexture(c);
+}
+
+/** Fallback window view used if the generated winter image is unavailable. */
+export function fallbackWinter(): THREE.Texture {
+  const { c, ctx } = canvas(512, 256);
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, "#0d1a3a");
+  g.addColorStop(0.6, "#2b4a7a");
+  g.addColorStop(1, "#dfe8f5");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillStyle = "#e9f0fa";
+  ctx.fillRect(0, 200, 512, 56);
+  return toTexture(c);
+}
+
+/** Plain colour fallback for a missing tiling texture. */
+export function solidTexture(color: string): THREE.Texture {
+  const { c, ctx } = canvas(4, 4);
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 4, 4);
+  return toTexture(c);
+}
