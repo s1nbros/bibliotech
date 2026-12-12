@@ -1,4 +1,4 @@
-import type { Page } from "./types";
+import type { HandoutItem, Page } from "./types";
 import { uid } from "./db";
 
 /** Logical page size. The reader scales the whole spread to fit the screen. */
@@ -116,22 +116,49 @@ async function waitImages(root: HTMLElement) {
   );
 }
 
-/** Flows HTML onto as many book pages as it needs. */
+const HEADING = /^H[1-6]$/;
+
+/**
+ * Flows HTML onto as many book pages as it needs, the way a typesetter would:
+ * paragraphs and lists break between lines, tables between rows (the header
+ * row repeats), a heading never sits alone at the foot of a page, and a
+ * figure too big for what is left of a page moves to the next one.
+ */
 export async function paginateHtml(html: string): Promise<string[]> {
   const src = document.createElement("div");
   src.innerHTML = sanitizeHtml(html);
+  for (const img of Array.from(src.querySelectorAll("img"))) if (!img.getAttribute("src")) img.remove();
+  for (const p of Array.from(src.querySelectorAll("p"))) if (!p.textContent?.trim() && !p.querySelector("img")) p.remove();
   await waitImages(src);
+  // measure with the book's own typeface, or lines wrap differently on the page
+  await Promise.race([
+    Promise.all(
+      ['400 19px "Crimson Pro"', '600 19px "Crimson Pro"', 'italic 400 19px "Crimson Pro"'].map((f) =>
+        document.fonts.load(f),
+      ),
+    ),
+    new Promise((r) => setTimeout(r, 3000)),
+  ]).catch(() => undefined);
   const m = measurer();
   const pages: string[] = [];
   const fits = () => m.scrollHeight <= m.clientHeight + 1;
   const flush = () => {
+    // keep a trailing heading with what follows it
+    let carry: Element | null = null;
+    const last = m.lastElementChild;
+    if (last && HEADING.test(last.tagName) && m.children.length > 1) {
+      carry = last;
+      last.remove();
+    }
     if (m.innerHTML.trim()) pages.push(m.innerHTML);
     m.innerHTML = "";
+    if (carry) m.appendChild(carry);
   };
 
   const splitList = (el: HTMLElement) => {
     let shell = el.cloneNode(false) as HTMLElement;
     m.appendChild(shell);
+    let n = 0;
     for (const li of Array.from(el.children)) {
       shell.appendChild(li);
       if (!fits()) {
@@ -139,28 +166,83 @@ export async function paginateHtml(html: string): Promise<string[]> {
         if (!shell.children.length) shell.remove();
         flush();
         shell = el.cloneNode(false) as HTMLElement;
+        // numbered lists carry on counting on the next page
+        if (el.tagName === "OL") shell.setAttribute("start", String(n + 1));
         m.appendChild(shell);
         shell.appendChild(li);
+      }
+      n++;
+    }
+  };
+
+  const splitTable = (table: HTMLTableElement) => {
+    const first = table.rows[0];
+    // Word header rows often come through as ordinary cells in bold
+    const boldRow =
+      !!first &&
+      table.rows.length > 2 &&
+      Array.from(first.cells).every(
+        (c) => !c.textContent?.trim() || c.textContent.trim() === c.querySelector("strong,b")?.textContent?.trim(),
+      ) &&
+      Array.from(first.cells).some((c) => c.textContent?.trim());
+    const head = table.tHead ?? (first?.querySelector("th") || boldRow ? first : null);
+    const rows = Array.from(table.rows).filter((r) => r !== head && !(table.tHead && table.tHead.contains(r)));
+    const fresh = () => {
+      const t = table.cloneNode(false) as HTMLTableElement;
+      if (head) {
+        const thead = document.createElement("thead");
+        thead.appendChild((head instanceof HTMLTableSectionElement ? head.rows[0] : head).cloneNode(true));
+        t.appendChild(thead);
+      }
+      const body = document.createElement("tbody");
+      t.appendChild(body);
+      m.appendChild(t);
+      return body;
+    };
+    let body = fresh();
+    for (const row of rows) {
+      body.appendChild(row);
+      if (!fits()) {
+        body.removeChild(row);
+        if (!body.rows.length) body.closest("table")?.remove();
+        flush();
+        body = fresh();
+        body.appendChild(row);
       }
     }
   };
 
-  const splitText = (el: HTMLElement) => {
-    const words = (el.textContent ?? "").split(/(\s+)/);
+  /** Splits a paragraph between words, keeping bold, italics and links intact. */
+  const splitInline = (el: HTMLElement) => {
     let shell = el.cloneNode(false) as HTMLElement;
     m.appendChild(shell);
-    let text = "";
-    for (const w of words) {
-      shell.textContent = text + w;
-      if (!fits() && text.trim()) {
-        shell.textContent = text;
-        flush();
-        shell = el.cloneNode(false) as HTMLElement;
-        m.appendChild(shell);
-        text = w.trimStart();
-        shell.textContent = text;
-      } else text += w;
-    }
+    const add = (node: Node) => {
+      shell.appendChild(node);
+      if (fits()) return;
+      shell.removeChild(node);
+      if (node.nodeType === Node.TEXT_NODE) {
+        const words = (node.textContent ?? "").split(/(\s+)/);
+        let text = document.createTextNode("");
+        shell.appendChild(text);
+        for (const w of words) {
+          text.textContent += w;
+          if (!fits() && text.textContent!.trim() !== w.trim()) {
+            text.textContent = text.textContent!.slice(0, -w.length);
+            flush();
+            shell = el.cloneNode(false) as HTMLElement;
+            m.appendChild(shell);
+            text = document.createTextNode(w.trimStart());
+            shell.appendChild(text);
+          }
+        }
+        return;
+      }
+      flush();
+      shell = el.cloneNode(false) as HTMLElement;
+      m.appendChild(shell);
+      shell.appendChild(node);
+    };
+    for (const child of Array.from(el.childNodes)) add(child);
   };
 
   for (const node of Array.from(src.childNodes)) {
@@ -176,11 +258,13 @@ export async function paginateHtml(html: string): Promise<string[]> {
     m.removeChild(el);
     if (el instanceof HTMLElement && (el.tagName === "UL" || el.tagName === "OL")) {
       splitList(el);
+    } else if (el instanceof HTMLTableElement && el.rows.length > 1) {
+      splitTable(el);
     } else if (el instanceof HTMLElement && !el.querySelector("img,table") && (el.textContent ?? "").length > 40) {
-      splitText(el);
+      splitInline(el);
     } else {
       flush();
-      m.appendChild(el); // oversized figures or tables get a page to themselves
+      m.appendChild(el); // a figure or table taller than a page gets a page to itself, scaled down
     }
   }
   flush();
@@ -190,6 +274,15 @@ export async function paginateHtml(html: string): Promise<string[]> {
 
 const textPages = async (html: string): Promise<Page[]> =>
   (await paginateHtml(html)).map((h) => ({ id: uid(), kind: "text" as const, html: h }));
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
 
 function canvasToBlob(c: HTMLCanvasElement, type = "image/jpeg", q = 0.86): Promise<Blob> {
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not encode page"))), type, q));
@@ -210,6 +303,40 @@ async function shrinkImage(file: Blob, max = 2200): Promise<Blob> {
   }
 }
 
+type Sheet = { blob: Blob; label: string; notes?: string; aspect: number };
+
+/**
+ * Landscape sheets (slides, landscape PDF pages) are laid out like a printed
+ * handout: two to a page, each with its label. A slide with speaker notes gets
+ * a page of its own with the notes underneath; very long notes follow on
+ * pages of their own.
+ */
+async function handoutPages(sheets: Sheet[]): Promise<Page[]> {
+  const pages: Page[] = [];
+  let pair: HandoutItem[] = [];
+  const flushPair = () => {
+    if (pair.length) pages.push({ id: uid(), kind: "handout", items: pair });
+    pair = [];
+  };
+  for (const sh of sheets) {
+    const notes = sh.notes?.trim();
+    const item: HandoutItem = { blob: sh.blob, label: sh.label, aspect: sh.aspect };
+    if (notes) {
+      flushPair();
+      if (notes.length <= 650) pages.push({ id: uid(), kind: "handout", items: [{ ...item, notes }] });
+      else {
+        pages.push({ id: uid(), kind: "handout", items: [item] });
+        pages.push(...(await textPages(`<h3>Notes · ${escapeHtml(sh.label)}</h3>${textToHtml(notes)}`)));
+      }
+    } else {
+      pair.push(item);
+      if (pair.length === 2) flushPair();
+    }
+  }
+  flushPair();
+  return pages;
+}
+
 async function importPdf(file: File, progress: Progress): Promise<Page[]> {
   const pdfjs = await import("pdfjs-dist");
   const workerUrl = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
@@ -217,11 +344,18 @@ async function importPdf(file: File, progress: Progress): Promise<Page[]> {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const total = Math.min(doc.numPages, 500);
   const pages: Page[] = [];
+  // portrait pages fill a book page; runs of landscape pages (exported slides, wide charts) become handouts
+  let run: Sheet[] = [];
+  const flushRun = async () => {
+    if (run.length) pages.push(...(await handoutPages(run)));
+    run = [];
+  };
   for (let i = 1; i <= total; i++) {
     progress(`Binding page ${i} of ${total}…`);
     const page = await doc.getPage(i);
     const base = page.getViewport({ scale: 1 });
-    const scale = 1500 / Math.max(base.width, base.height);
+    const landscape = base.width > base.height * 1.08;
+    const scale = (landscape ? 1600 : 1500) / Math.max(base.width, base.height);
     const viewport = page.getViewport({ scale });
     const c = document.createElement("canvas");
     c.width = Math.ceil(viewport.width);
@@ -230,79 +364,56 @@ async function importPdf(file: File, progress: Progress): Promise<Page[]> {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, c.width, c.height);
     await page.render({ canvasContext: ctx, viewport, canvas: c }).promise;
-    pages.push({ id: uid(), kind: "image", blob: await canvasToBlob(c) });
+    const blob = await canvasToBlob(c);
+    if (landscape) run.push({ blob, label: `Page ${i}`, aspect: c.width / c.height });
+    else {
+      await flushRun();
+      pages.push({ id: uid(), kind: "image", blob });
+    }
     page.cleanup();
   }
+  await flushRun();
   await doc.destroy();
   return pages;
 }
 
-const DML = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-
 async function importPptx(file: File, progress: Progress): Promise<Page[]> {
-  const { default: JSZip } = await import("jszip");
+  const [{ default: JSZip }, { renderPptx }] = await Promise.all([import("jszip"), import("./pptx")]);
+  progress("Opening the presentation…");
   const zip = await JSZip.loadAsync(await file.arrayBuffer());
-  const num = (f: string) => Number(/slide(\d+)\.xml$/.exec(f)?.[1] ?? 0);
-  const slides = Object.keys(zip.files)
-    .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
-    .sort((a, b) => num(a) - num(b));
-  const parser = new DOMParser();
-  const pages: Page[] = [];
-  for (let i = 0; i < slides.length; i++) {
-    progress(`Reading slide ${i + 1} of ${slides.length}…`);
-    const path = slides[i];
-    const xml = parser.parseFromString(await zip.file(path)!.async("string"), "application/xml");
-    let title = "";
-    const bullets: string[] = [];
-    for (const sp of Array.from(xml.getElementsByTagNameNS("*", "sp"))) {
-      const ph = sp.getElementsByTagNameNS("*", "ph")[0];
-      const type = ph?.getAttribute("type") ?? "";
-      const paras = Array.from(sp.getElementsByTagNameNS(DML, "p"))
-        .map((p) =>
-          Array.from(p.getElementsByTagNameNS(DML, "t"))
-            .map((t) => t.textContent ?? "")
-            .join("")
-            .trim(),
-        )
-        .filter(Boolean);
-      if (!paras.length) continue;
-      if ((type === "title" || type === "ctrTitle") && !title) title = paras.join(" ");
-      else if (type !== "sldNum" && type !== "dt" && type !== "ftr") bullets.push(...paras);
-    }
-    // first picture on the slide
-    let blob: Blob | undefined;
-    const blip = xml.getElementsByTagNameNS(DML, "blip")[0];
-    const rid = blip?.getAttributeNS(REL, "embed") ?? blip?.getAttribute("r:embed");
-    if (rid) {
-      const relPath = path.replace("slides/", "slides/_rels/") + ".rels";
-      const relXml = await zip.file(relPath)?.async("string");
-      if (relXml) {
-        const rel = Array.from(parser.parseFromString(relXml, "application/xml").getElementsByTagName("Relationship")).find(
-          (r) => r.getAttribute("Id") === rid,
-        );
-        const target = rel?.getAttribute("Target");
-        if (target && /\.(png|jpe?g|gif|webp)$/i.test(target)) {
-          const media = "ppt/" + target.replace(/^\.\.\//, "");
-          const data = await zip.file(media)?.async("blob");
-          if (data) {
-            const ext = target.split(".").pop()!.toLowerCase();
-            blob = await shrinkImage(new Blob([data], { type: ext === "jpg" ? "image/jpeg" : `image/${ext}` }), 1600);
-          }
-        }
-      }
-    }
-    if (!title && !bullets.length && blob) pages.push({ id: uid(), kind: "image", blob });
-    else pages.push({ id: uid(), kind: "slide", title, bullets: bullets.slice(0, 14), blob, number: i + 1 });
-  }
-  if (!pages.length) throw new Error("This presentation has no slides we could read.");
-  return pages;
+  const slides = await renderPptx(zip, (n, total) => progress(`Drawing slide ${n} of ${total}…`));
+  if (!slides.length) throw new Error("This presentation has no slides we could read.");
+  progress("Binding the handout…");
+  return handoutPages(
+    slides.map((sl) => ({
+      blob: sl.image,
+      label: sl.title ? `Slide ${sl.number} · ${sl.title}` : `Slide ${sl.number}`,
+      notes: sl.notes,
+      aspect: 16 / 9,
+    })),
+  );
 }
 
 async function importDocx(file: File, progress: Progress): Promise<Page[]> {
   progress("Reading the document…");
   const mammoth = (await import("mammoth")).default;
-  const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
+  const result = await mammoth.convertToHtml(
+    { arrayBuffer: await file.arrayBuffer() },
+    {
+      styleMap: [
+        "p[style-name='Title'] => h1:fresh",
+        "p[style-name='Subtitle'] => h3:fresh",
+        "p[style-name='Quote'] => blockquote:fresh",
+        "p[style-name='Intense Quote'] => blockquote:fresh",
+      ],
+      // pictures come along, shrunk to page size; formats a browser can't show are left out
+      convertImage: mammoth.images.imgElement(async (image) => {
+        if (!/png|jpe?g|gif|webp|bmp/i.test(image.contentType)) return { src: "" };
+        const blob = await shrinkImage(new Blob([await image.readAsArrayBuffer()], { type: image.contentType }), 1200);
+        return { src: await blobToDataUrl(blob) };
+      }),
+    },
+  );
   progress("Setting the type…");
   return textPages(result.value);
 }

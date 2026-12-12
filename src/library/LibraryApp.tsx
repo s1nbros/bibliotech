@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import "./library.css";
 import type { Book, Mode, Shelf, ShelfView } from "./types";
-import { colorForSlot, MAX_BOOKS_PER_SHELF } from "./topics";
+import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./topics";
 import { deleteBook, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
@@ -12,6 +12,8 @@ type Modal =
   | { kind: "name-book"; shelfId: string; slot: number }
   | { kind: "rename-book"; bookId: string }
   | { kind: "rename-shelf"; shelfId: string }
+  | { kind: "name-shelf"; shelfId: string }
+  | { kind: "new-shelf" }
   | { kind: "delete-book"; bookId: string }
   | null;
 
@@ -114,7 +116,10 @@ export default function LibraryApp() {
           {
             onShelfClick: (id) => {
               const m = state.current.mode;
-              if (m.name === "hall" || m.name === "shelf") void focusShelf(id);
+              if (m.name !== "hall" && m.name !== "shelf") return;
+              const shelf = state.current.shelves.find((s) => s.id === id);
+              if (shelf && !shelf.title) setModal({ kind: "name-shelf", shelfId: id });
+              else void focusShelf(id);
             },
             onBookClick: (shelfId, slot) => {
               if (state.current.moving) return;
@@ -128,7 +133,7 @@ export default function LibraryApp() {
         );
         sceneRef.current = scene;
         await scene.init(setProgress);
-        scene.setShelves(buildViews(loadedShelves, loadedBooks));
+        await scene.setShelves(buildViews(loadedShelves, loadedBooks));
         if (!cancelled) setReady(true);
       } catch (e) {
         console.error(e);
@@ -149,7 +154,7 @@ export default function LibraryApp() {
   // Keep the shelves in the room in step with the data (not while a book is out on the desk).
   useEffect(() => {
     if (!ready || mode.name === "reading") return;
-    sceneRef.current?.setShelves(views);
+    void sceneRef.current?.setShelves(views);
   }, [views, ready, mode.name]);
 
   // Escape walks back one level.
@@ -202,6 +207,41 @@ export default function LibraryApp() {
     void saveShelf(shelf);
   };
 
+  /** Engraves the plaque of a new or unnamed bookcase, then walks up to it. */
+  const nameShelf = async (shelfId: string, title: string) => {
+    const s = state.current.shelves.find((x) => x.id === shelfId);
+    if (!s) return;
+    const next = state.current.shelves.map((x) => (x.id === shelfId ? { ...x, title } : x));
+    setShelves(next);
+    await saveShelf({ ...s, title });
+    void sceneRef.current?.setShelves(buildViews(next, state.current.books));
+    await focusShelf(shelfId);
+  };
+
+  /** A new bookcase: the room grows to make space for it, then the camera goes to it. */
+  const addShelf = async (title: string) => {
+    const scene = sceneRef.current;
+    if (!scene || state.current.moving || state.current.shelves.length >= MAX_CASES) return;
+    const order = Math.max(-1, ...state.current.shelves.map((s) => s.order)) + 1;
+    const shelf: Shelf = { id: uid(), title, slotCount: SLOTS_PER_CASE, order };
+    const next = [...state.current.shelves, shelf];
+    setMoving(true);
+    setHover(null);
+    // start growing before React re-renders, so this call is the one that animates
+    const grown = scene.setShelves(buildViews(next, state.current.books));
+    setShelves(next);
+    await saveShelf(shelf);
+    await grown;
+    setMoving(false);
+    state.current.moving = false;
+    await focusShelf(shelf.id);
+  };
+
+  const pickShelf = (v: ShelfView) => {
+    if (!v.title) setModal({ kind: "name-shelf", shelfId: v.id });
+    else void focusShelf(v.id);
+  };
+
   const addBook = () => {
     if (!currentShelf || !currentView) return;
     const blank = currentView.slots.find((s) => !s.title);
@@ -229,7 +269,7 @@ export default function LibraryApp() {
     const nextBooks = [...state.current.books, book];
     setBooks(nextBooks);
     await saveBook(book);
-    sceneRef.current?.setShelves(buildViews(state.current.shelves, nextBooks));
+    void sceneRef.current?.setShelves(buildViews(state.current.shelves, nextBooks));
     if (state.current.mode.name !== "shelf" || state.current.mode.shelfId !== shelfId) {
       await focusShelf(shelfId);
     }
@@ -249,8 +289,14 @@ export default function LibraryApp() {
   const shelfIndex = currentShelf ? shelves.findIndex((s) => s.id === currentShelf.id) : -1;
   const stepShelf = (d: number) => {
     if (shelfIndex < 0) return;
-    const next = shelves[(shelfIndex + d + shelves.length) % shelves.length];
-    void focusShelf(next.id);
+    // walk to the next bookcase that has a name; unnamed ones wait to be named from the hall
+    for (let i = 1; i <= shelves.length; i++) {
+      const next = shelves[(shelfIndex + d * i + shelves.length * i) % shelves.length];
+      if (next.title) {
+        if (next.id !== currentShelf?.id) void focusShelf(next.id);
+        return;
+      }
+    }
   };
 
   const totalNamed = books.length;
@@ -279,17 +325,33 @@ export default function LibraryApp() {
       {mode.name === "hall" && ready && (
         <nav className="bt-directory" aria-label="Bookcases">
           <p className="bt-dir-hint">
-            <span className="bt-desk-only">Drag to turn the room · scroll to zoom · </span>pick a bookcase
+            <span className="bt-desk-only">Drag to turn the room · scroll to zoom · </span>
+            {views.some((v) => !v.title) ? "name a bookcase to begin" : "pick a bookcase"}
           </p>
           <ul>
             {views.map((v) => (
               <li key={v.id}>
-                <button className="bt-dir-item" onClick={() => void focusShelf(v.id)} disabled={moving}>
-                  <span className="bt-dir-name">{v.title}</span>
-                  <span className="bt-dir-n">{v.slots.filter((s) => s.title).length}</span>
+                <button
+                  className={`bt-dir-item ${v.title ? "" : "is-unnamed"}`}
+                  onClick={() => pickShelf(v)}
+                  disabled={moving}
+                >
+                  <span className="bt-dir-name">{v.title || "Name me"}</span>
+                  {v.title && <span className="bt-dir-n">{v.slots.filter((s) => s.title).length}</span>}
                 </button>
               </li>
             ))}
+            <li>
+              <button
+                className="bt-dir-item bt-dir-add"
+                onClick={() => setModal({ kind: "new-shelf" })}
+                disabled={moving || shelves.length >= MAX_CASES}
+                title={shelves.length >= MAX_CASES ? "The room is as big as it gets" : "The room grows to make space"}
+              >
+                <span aria-hidden>＋</span>
+                <span className="bt-dir-name">Add a bookcase</span>
+              </button>
+            </li>
           </ul>
           <div className="bt-walk">
             <button onClick={() => sceneRef.current?.walk(1)} aria-label="Zoom in">
@@ -365,7 +427,7 @@ export default function LibraryApp() {
             </p>
             <ol className="bt-intro-steps">
               <li>
-                <b>Choose a bookcase</b> — Physics, Mathematics, History and more.
+                <b>Name a bookcase</b> for each subject you study. Add more and the room grows.
               </li>
               <li>
                 <b>Pick a blank book</b> and give it the topic it will hold.
@@ -424,6 +486,14 @@ export default function LibraryApp() {
             const s = shelves.find((x) => x.id === shelfId);
             if (s) updateShelf({ ...s, title });
           }}
+          onNameShelf={(shelfId, title) => {
+            setModal(null);
+            void nameShelf(shelfId, title);
+          }}
+          onAddShelf={(title) => {
+            setModal(null);
+            void addShelf(title);
+          }}
           onDeleteBook={async (bookId) => {
             setModal(null);
             const b = books.find((x) => x.id === bookId);
@@ -446,6 +516,8 @@ function ModalView(props: {
   onNameBook: (shelfId: string, slot: number, title: string) => void;
   onRenameBook: (bookId: string, title: string) => void;
   onRenameShelf: (shelfId: string, title: string) => void;
+  onNameShelf: (shelfId: string, title: string) => void;
+  onAddShelf: (title: string) => void;
   onDeleteBook: (bookId: string) => void;
 }) {
   const { modal, books, shelves, onCancel } = props;
@@ -487,16 +559,26 @@ function ModalView(props: {
 
   const shelfTitle =
     modal.kind === "name-book" ? shelves.find((s) => s.id === modal.shelfId)?.title : undefined;
-  const heading =
-    modal.kind === "name-book" ? "Name this book" : modal.kind === "rename-book" ? "Rename the book" : "Rename the bookcase";
-  const hint =
-    modal.kind === "name-book"
-      ? `What topic of ${shelfTitle} will it hold?`
-      : modal.kind === "rename-book"
-        ? "The new title is stamped on the spine."
-        : "The new name is engraved on the brass plaque.";
-  const placeholder =
-    modal.kind === "rename-shelf" ? "e.g. Economics" : shelfTitle === "Physics" ? "e.g. Newton's laws of motion" : "e.g. Chapter 3 · Revision notes";
+  const forShelf = modal.kind === "rename-shelf" || modal.kind === "name-shelf" || modal.kind === "new-shelf";
+  const heading = {
+    "name-book": "Name this book",
+    "rename-book": "Rename the book",
+    "rename-shelf": "Rename the bookcase",
+    "name-shelf": "Name this bookcase",
+    "new-shelf": "A new bookcase",
+  }[modal.kind];
+  const hint = {
+    "name-book": `What topic of ${shelfTitle} will it hold?`,
+    "rename-book": "The new title is stamped on the spine.",
+    "rename-shelf": "The new name is engraved on the brass plaque.",
+    "name-shelf": "Which subject will this bookcase keep? Its name is engraved on the brass plaque.",
+    "new-shelf": "Name the subject. The room grows to make space for its bookcase.",
+  }[modal.kind];
+  const placeholder = forShelf
+    ? "e.g. Physics, Economics, French"
+    : shelfTitle === "Physics"
+      ? "e.g. Newton's laws of motion"
+      : "e.g. Chapter 3 · Revision notes";
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -504,6 +586,8 @@ function ModalView(props: {
     if (!t) return;
     if (modal.kind === "name-book") props.onNameBook(modal.shelfId, modal.slot, t);
     else if (modal.kind === "rename-book") props.onRenameBook(modal.bookId, t);
+    else if (modal.kind === "name-shelf") props.onNameShelf(modal.shelfId, t.slice(0, 28));
+    else if (modal.kind === "new-shelf") props.onAddShelf(t.slice(0, 28));
     else props.onRenameShelf(modal.shelfId, t.slice(0, 28));
   };
 
@@ -517,7 +601,7 @@ function ModalView(props: {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={placeholder}
-          maxLength={modal.kind === "rename-shelf" ? 28 : 80}
+          maxLength={forShelf ? 28 : 80}
           aria-label={heading}
         />
         <div className="bt-modal-actions">
@@ -525,7 +609,13 @@ function ModalView(props: {
             Cancel
           </button>
           <button type="submit" className="bt-stamp" disabled={!value.trim()}>
-            {modal.kind === "name-book" ? "Stamp the spine & open" : "Save"}
+            {modal.kind === "name-book"
+              ? "Stamp the spine & open"
+              : modal.kind === "new-shelf"
+                ? "Build the bookcase"
+                : modal.kind === "name-shelf"
+                  ? "Engrave the plaque"
+                  : "Save"}
           </button>
         </div>
       </form>

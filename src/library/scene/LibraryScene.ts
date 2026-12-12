@@ -5,12 +5,13 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ShelfView } from "../types";
-import { BOOKS_PER_ROW } from "../topics";
+import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
 import {
   backdropTexture,
-  bigRugTexture,
   coverTexture,
   fallbackWinter,
+  friezeTexture,
+  leadedGlassTexture,
   loadTexture,
   pageEdgeTexture,
   radialTexture,
@@ -21,16 +22,20 @@ import {
 } from "./textures";
 
 /* ------------------------------------------------------------------ */
-/* Room layout (metres). The room is a cutaway: a floor slab with a    */
-/* back wall and a left wall, no ceiling, seen from outside.           */
+/* The hall (metres). A long galleried reading room, cut away: a floor */
+/* slab with a back wall and two side walls, no ceiling, seen from the */
+/* open end. Along each side wall runs an arcade of bays with a gallery */
+/* on top; every bay holds one bookcase. The back wall, with its tall  */
+/* window, stays put; new bookcases add bays at the open end, so the   */
+/* hall grows towards the camera, bringing more tables with it.        */
 /* ------------------------------------------------------------------ */
-const HALF_W = 14;
-const Z_BACK = -9;
-const Z_FRONT = 7;
-const WALL_H = 6.8;
+/** Half the inside width of the hall. */
+const HW = 5.6;
+/** Inside face of the back wall. */
+const ZB = -8;
+const WALL_H = 9.6;
 const WALL_T = 0.5;
 const SLAB_D = 0.8;
-const CHAMFER = 3.6;
 
 const CASE_W = 3.6;
 const CASE_D = 0.55;
@@ -40,50 +45,126 @@ const CASE_ROWS = 6;
 const CASE_H = ROW_BASE + CASE_ROWS * ROW_H + 0.04;
 const USER_ROW_ORDER = [2, 1, 3];
 const DECO_ROWS = [0, 4, 5];
-/** Five bookcases along the back wall, three along the left wall. */
-const BACK_CASE_X = [-10.4, -6.6, -2.8, 1.0, 4.8];
-const LEFT_CASE_Z = [-5.6, -1.8, 2.0];
 
-type Win = { c: number; w: number; bottom: number; spring: number };
-const BACK_WINDOW: Win = { c: 9.9, w: 2.8, bottom: 1.3, spring: 4.7 };
-const LEFT_WINDOW: Win = { c: 5.3, w: 2.2, bottom: 1.35, spring: 4.5 };
+/** One arcade bay along a side wall. */
+const BAY = 4.4;
+/** Gap between the back wall and the first bay. */
+const BACK_ZONE = 0.5;
+const FRONT_MARGIN = 0.3;
+/** Depth of the gallery, from the wall to the face of the arcade. */
+const GAL_D = 1.45;
+/** Arcade: columns rise to SPRING, the flat arches peak at APEX, the gallery floor sits on top. */
+const SPRING = 4.2;
+const APEX = 4.92;
+const GAL_Y = 5.05;
+const GAL_FLOOR = 0.26;
+const RAIL_H = 1.0;
+const COL_R = 0.17;
+const GROW_MS = 1900;
 
-const TABLES: [number, number][] = [
-  [-6, -3.0],
-  [1.8, -3.0],
-  [-6, 1.5],
-  [1.8, 1.5],
-];
-const TABLE_W = 5.6;
-const TABLE_D = 1.6;
+/** The tall window in the back wall. */
+const WIN = { w: 3.4, bottom: 1.35, spring: 5.0 };
+const WIN_APEX = WIN.spring + WIN.w * 0.866;
+/** Low afternoon sun, shining in through the window towards the open end. */
+const SUN_DIR = new THREE.Vector3(0.2, -0.47, 1).normalize();
+
+const TABLE_W = 4.6;
+const TABLE_D = 1.4;
 const TABLE_H = 0.78;
-
-const DESK = new THREE.Vector3(7.0, 0, 4.3);
 const DESK_H = 0.8;
-const TREE = new THREE.Vector3(11.6, 0, -6.4);
 
-const HALL_TARGET = new THREE.Vector3(-0.5, 1.4, -1.2);
 const HALL_FOV = 34;
-const HALL_BOUNDS = [
-  [-HALF_W - WALL_T, -SLAB_D, Z_BACK - WALL_T],
-  [HALF_W, -SLAB_D, Z_BACK - WALL_T],
-  [HALF_W, -SLAB_D, Z_FRONT - CHAMFER],
-  [HALF_W - CHAMFER, -SLAB_D, Z_FRONT],
-  [-HALF_W - WALL_T, -SLAB_D, Z_FRONT],
-  [-HALF_W - WALL_T, WALL_H, Z_BACK - WALL_T],
-  [HALF_W, WALL_H, Z_BACK - WALL_T],
-  [-HALF_W - WALL_T, WALL_H, Z_FRONT],
-].map(([x, y, z]) => new THREE.Vector3(x, y, z));
+const TABLE_LIGHTS = 4;
+const WALL_LIGHTS = 4;
 
 const PAINT = {
-  wall: "#6f8660",
-  wainscot: "#55704c",
-  trim: "#e2b98c",
-  slabSide: "#3a2a2e",
-  case: "#4d6b45",
-  caseDark: "#33492f",
-  frame: "#efe3c8",
+  wall: "#5b3219",
+  panel: "#6d3d1f",
+  trim: "#b57a45",
+  slabSide: "#2e1d14",
+  case: "#6a3a1c",
+  caseDark: "#3f2111",
+  gallery: "#8a5230",
+  frame: "#3a2414",
 };
+
+/** Which wall the i-th bookcase stands on, and in which bay: left, right, left, right... from the back. */
+function sideOf(i: number) {
+  return { side: i % 2 === 0 ? ("left" as const) : ("right" as const), k: Math.floor(i / 2) };
+}
+/** Bays along each side: one per pair of bookcases, plus the open bay at the front with the reading desk. */
+function bayCount(n: number) {
+  return Math.ceil(Math.max(n, STARTER_CASES) / 2) + 1;
+}
+function hallDepth(bays: number) {
+  return BACK_ZONE + bays * BAY + FRONT_MARGIN;
+}
+function bayZ(k: number) {
+  return ZB + BACK_ZONE + (k + 0.5) * BAY;
+}
+
+/** Where a piece of furniture (or a light) stands. s scales it in and out. */
+type Place = { x: number; y: number; z: number; rotY: number; s: number; w: number; d: number };
+const place = (x: number, z: number, rotY = 0, extra: Partial<Place> = {}): Place => ({
+  x,
+  y: 0,
+  z,
+  rotY,
+  s: 1,
+  w: 1,
+  d: 1,
+  ...extra,
+});
+
+type Dims = { D: number };
+type Layout = Dims & { n: number; places: Map<string, Place> };
+
+/** Everything in the hall, worked out from how many bookcases it holds. */
+function computeLayout(n: number): Layout {
+  const bays = bayCount(n);
+  const D = hallDepth(bays);
+  const ZF = ZB + D;
+  const places = new Map<string, Place>();
+  const left = Math.PI / 2;
+  const right = -Math.PI / 2;
+
+  places.set("back", place(0, ZB));
+  for (let k = 0; k < bays; k++) {
+    places.set(`bay:L:${k}`, place(-HW, bayZ(k), left));
+    places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
+    // a bay without a bookcase of its own is filled with old volumes
+    if (2 * k >= n || k === bays - 1) places.set(`deco:L:${k}`, place(-HW, bayZ(k), left));
+    if (2 * k + 1 >= n || k === bays - 1) places.set(`deco:R:${k}`, place(HW, bayZ(k), right));
+  }
+  places.set("newel:L", place(-(HW - GAL_D + 0.1), ZF - FRONT_MARGIN));
+  places.set("newel:R", place(HW - GAL_D + 0.1, ZF - FRONT_MARGIN));
+
+  // a long table across the hall in every bay, the reading desk in the open bay at the front
+  const tables: number[] = [];
+  for (let k = 0; k < bays - 1; k++) {
+    tables.push(bayZ(k));
+    places.set(`table:${k}`, place(0, bayZ(k), k % 2 ? Math.PI : 0));
+  }
+  const front = bayZ(bays - 1);
+  places.set("desk", place(0, front + 0.2));
+  places.set("tree", place(-3.0, front - 0.1));
+  places.set("globe", place(3.3, front + 0.6));
+  places.set("plant", place(-(HW - GAL_D - 0.6), ZB + 0.8));
+  places.set("plant2", place(HW - GAL_D - 0.6, ZB + 0.8));
+
+  // a fixed set of lamps: the same number of lights whatever the size, so nothing recompiles
+  for (let i = 0; i < TABLE_LIGHTS; i++) {
+    const t = tables.length <= TABLE_LIGHTS ? tables[i] : tables[Math.round((i * (tables.length - 1)) / (TABLE_LIGHTS - 1))];
+    places.set(`tl:${i}`, place(0, t ?? tables[0], 0, { y: 1.9, s: t === undefined ? 0 : 1 }));
+  }
+  const span = bays * BAY;
+  for (let i = 0; i < WALL_LIGHTS; i++) {
+    const side = i % 2 ? 1 : -1;
+    const z = ZB + BACK_ZONE + span * ((i + 0.5) / WALL_LIGHTS);
+    places.set(`wl:${i}`, place(side * (HW - 0.9), z, 0, { y: GAL_Y + 1.9 }));
+  }
+  return { n, D, places };
+}
 
 export type SceneCallbacks = {
   onShelfClick: (shelfId: string) => void;
@@ -93,6 +174,7 @@ export type SceneCallbacks = {
 
 type Ease = (k: number) => number;
 const easeInOut: Ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+const easeOutBack: Ease = (k) => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
 
 type Tween = {
   start: number;
@@ -144,15 +226,31 @@ function enableShadows(root: THREE.Object3D) {
   });
 }
 
-function archPath(c: number, w: number, bottom: number, spring: number, grow = 0) {
+/** An equilateral pointed (gothic) arch outline, as a path. */
+function gothicPath(c: number, w: number, bottom: number, spring: number, grow = 0) {
   const p = new THREE.Path();
   const hw = w / 2 + grow;
+  const r = 2 * hw;
   p.moveTo(c - hw, bottom - grow);
   p.lineTo(c + hw, bottom - grow);
   p.lineTo(c + hw, spring);
-  p.absarc(c, spring, hw, 0, Math.PI, false);
+  p.absarc(c - hw, spring, r, 0, Math.PI / 3, false);
+  p.absarc(c + hw, spring, r, (2 * Math.PI) / 3, Math.PI, false);
   p.lineTo(c - hw, bottom - grow);
   return p;
+}
+function gothicShape(c: number, w: number, bottom: number, spring: number) {
+  const s = new THREE.Shape();
+  s.curves = gothicPath(c, w, bottom, spring).curves;
+  s.currentPoint.set(c - w / 2, bottom);
+  return s;
+}
+/** The moulded hood round the window: a pointed ring. */
+function gothicRing(c: number, w: number, bottom: number, spring: number, t: number) {
+  const outer = new THREE.Shape();
+  outer.curves = gothicPath(c, w, bottom, spring, t).curves;
+  outer.holes.push(gothicPath(c, w, bottom, spring));
+  return outer;
 }
 
 export class LibraryScene {
@@ -170,6 +268,7 @@ export class LibraryScene {
   private tweens: Tween[] = [];
   private raf = 0;
   private last = 0;
+  private lastDraw = 0;
   private elapsed = 0;
   private disposed = false;
   private shadowsDirty = true;
@@ -177,13 +276,13 @@ export class LibraryScene {
   private mode: "hall" | "shelf" | "reading" | "busy" = "hall";
   private focusedCase: CaseRecord | null = null;
   /** Orbit of the overview camera around the room. */
-  private az = 0.52;
-  private el = 0.46;
+  private az = -0.32;
+  private el = 0.5;
   private zoom = 1;
   private hallPos = new THREE.Vector3(30, 25, 40);
-  private hallLook = HALL_TARGET.clone();
+  private hallLook = new THREE.Vector3(0, 1.4, 0);
   private camPos = new THREE.Vector3(30, 25, 40);
-  private camLook = HALL_TARGET.clone();
+  private camLook = new THREE.Vector3(0, 1.4, 0);
   private pointerNdc = new THREE.Vector2(0, 0);
   private parallax = new THREE.Vector2(0, 0);
 
@@ -191,7 +290,22 @@ export class LibraryScene {
   private hoveredBook: THREE.Mesh | null = null;
   private down: { x: number; y: number; az: number; el: number; moved: boolean } | null = null;
 
+  /** The room as it stands (while growing, somewhere between two layouts). */
+  private layout: Layout | null = null;
+  private dims: Dims = { D: hallDepth(bayCount(STARTER_CASES)) };
+  private pieces = new Map<string, THREE.Object3D>();
+  private placed = new Map<string, Place>();
+  private growing = false;
+  private shell = new THREE.Group();
+  private shellMats!: { floor: THREE.Material; side: THREE.Material; step: THREE.Material; wall: THREE.Material[]; panel: THREE.Material; trim: THREE.Material; frieze: THREE.MeshStandardMaterial };
+  private key!: THREE.DirectionalLight;
+  private tableTemplates: (THREE.Group | null)[] = [null, null];
+  private bayTemplate: THREE.Group | null = null;
+  private winterView: THREE.Texture | null = null;
+
   private focusLight!: THREE.PointLight;
+  private fireLight: THREE.PointLight | null = null;
+  private flames: THREE.Mesh[] = [];
   private snowfalls: Snowfall[] = [];
   private dust!: THREE.Points;
   private treeLights!: THREE.InstancedMesh;
@@ -235,8 +349,8 @@ export class LibraryScene {
 
     // tall phone screens start with a more end-on view, so the long room fills more of the width
     if (window.innerWidth / Math.max(1, window.innerHeight) < 0.9) {
-      this.az = 0.98;
-      this.el = 0.6;
+      this.az = -0.1;
+      this.el = 0.62;
     }
     this.resize();
     this.camPos.copy(this.hallPos);
@@ -269,24 +383,32 @@ export class LibraryScene {
     );
     this.woodTex = wood;
     this.leatherTex = leather;
+    this.winterView = winter;
     if (leather?.image) setLeatherImage(leather.image as HTMLImageElement);
 
     await Promise.race([
       Promise.all([
         document.fonts.load('700 64px "Cormorant Garamond"'),
         document.fonts.load('600 32px "Cormorant Garamond"'),
+        document.fonts.load('italic 500 64px "Cormorant Garamond"'),
       ]),
       new Promise((r) => setTimeout(r, 2500)),
     ]).catch(() => undefined);
 
     this.buildLights();
-    this.buildRoom(winter);
-    this.buildTables();
-    this.buildDesk();
-    this.buildTree();
-    this.buildFurniture();
+    const frieze = friezeTexture();
+    this.shellMats = {
+      floor: this.woodMaterial("#b9784a", [0.3, 0.3], 0.32),
+      side: this.paint(PAINT.slabSide, 0.9),
+      step: this.paint("#1c120c", 0.95),
+      wall: [this.woodMaterial(PAINT.wall, [0.25, 0.25], 0.6), this.paint(PAINT.trim, 0.6)],
+      panel: this.woodMaterial(PAINT.panel, [0.4, 0.4], 0.5),
+      trim: this.woodMaterial(PAINT.trim, [0.5, 0.5], 0.45),
+      frieze: new THREE.MeshStandardMaterial({ map: frieze, roughness: 0.5, metalness: 0.15 }),
+    };
+    this.scene.add(this.shell);
     this.buildAtmosphere();
-    enableShadows(this.scene);
+    this.applyLayout(computeLayout(STARTER_CASES), false);
     onProgress?.(1);
     this.applyCamera();
     this.loop();
@@ -308,315 +430,778 @@ export class LibraryScene {
   }
 
   private buildLights() {
-    this.scene.add(new THREE.AmbientLight("#ffe2c0", 0.4));
-    this.scene.add(new THREE.HemisphereLight("#b8c6ff", "#6a4a30", 0.55));
+    // golden fill, as if the whole hall were full of late sun bouncing off old oak
+    this.scene.add(new THREE.AmbientLight("#ffd2a0", 0.42));
+    this.scene.add(new THREE.HemisphereLight("#ffe2b8", "#5a3012", 0.75));
 
-    // Warm key light from the open side of the room, casting the shadows.
-    const key = new THREE.DirectionalLight("#ffe4c4", 1.5);
-    key.position.set(12, 24, 16);
-    key.target.position.set(-1, 0, -2);
+    // the low sun, slanting in through the great window and over the walls
+    const key = new THREE.DirectionalLight("#ffbf73", 3.4);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    const sc = key.shadow.camera;
-    sc.left = -22;
-    sc.right = 22;
-    sc.top = 18;
-    sc.bottom = -18;
-    sc.near = 5;
-    sc.far = 70;
     key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.03;
+    key.shadow.normalBias = 0.04;
     key.shadow.radius = 3;
+    this.key = key;
     this.scene.add(key, key.target);
 
-    // Cold moonlight through the windows.
-    const moon = new THREE.DirectionalLight("#8fb0ff", 0.3);
-    moon.position.set(-20, 12, -14);
-    this.scene.add(moon);
+    // a soft warm light from the open end, so the arcades are not lost in shadow
+    const fill = new THREE.DirectionalLight("#ffcf9a", 0.55);
+    fill.position.set(6, 14, 40);
+    this.scene.add(fill);
 
-    // A lamp glow over each reading table.
-    for (const [x, z] of TABLES) {
-      const l = new THREE.PointLight("#ffcf8a", 5, 7, 1.6);
-      l.position.set(x, 1.5, z);
+    // a fixed pool of lamps the layout moves about: over the tables, along the galleries
+    for (let i = 0; i < TABLE_LIGHTS; i++) {
+      const l = new THREE.PointLight("#ffcf8a", 0, 7, 1.6);
+      l.userData.base = 4.5;
       this.scene.add(l);
+      this.pieces.set(`tl:${i}`, l);
     }
-    // Light along the bookcases so the spines read from afar.
-    for (const [x, z] of [
-      [-6, -6.4],
-      [2, -6.4],
-      [-11, -1.8],
-    ]) {
-      const l = new THREE.PointLight("#ffc888", 6, 9, 1.5);
-      l.position.set(x, 4.2, z);
+    for (let i = 0; i < WALL_LIGHTS; i++) {
+      const l = new THREE.PointLight("#ffbd70", 0, 9, 1.4);
+      l.userData.base = 7;
       this.scene.add(l);
+      this.pieces.set(`wl:${i}`, l);
     }
     this.focusLight = new THREE.PointLight("#ffd9a0", 0, 6, 1.4);
     this.scene.add(this.focusLight);
   }
 
-  /** A wall with arched window openings, built in its own (u along the wall, v up) plane. */
-  private wallMesh(length: number, wins: Win[], uOrigin: number, mats: THREE.Material[]) {
-    const s = new THREE.Shape();
-    s.moveTo(0, 0);
-    s.lineTo(length, 0);
-    s.lineTo(length, WALL_H);
-    s.lineTo(0, WALL_H);
-    s.lineTo(0, 0);
-    for (const w of wins) s.holes.push(archPath(w.c - uOrigin, w.w, w.bottom, w.spring));
-    const geo = new THREE.ExtrudeGeometry(s, { depth: WALL_T, bevelEnabled: false, curveSegments: 20 });
-    return new THREE.Mesh(geo, mats);
-  }
+  /* ---------------------------------------------------------------- */
+  /* The hall shell: slab, walls and frieze, rebuilt as it grows         */
+  /* ---------------------------------------------------------------- */
 
-  private buildRoom(winter: THREE.Texture | null) {
-    // Floor slab with a chamfered front corner, like a model on a plinth.
-    const x0 = -HALF_W - WALL_T;
-    const z0 = Z_BACK - WALL_T;
-    const shape = new THREE.Shape();
-    shape.moveTo(x0, -z0);
-    shape.lineTo(HALF_W, -z0);
-    shape.lineTo(HALF_W, -(Z_FRONT - CHAMFER));
-    shape.lineTo(HALF_W - CHAMFER, -Z_FRONT);
-    shape.lineTo(x0, -Z_FRONT);
-    shape.lineTo(x0, -z0);
-    const slabGeo = new THREE.ExtrudeGeometry(shape, {
-      depth: SLAB_D,
-      bevelEnabled: true,
-      bevelThickness: 0.05,
-      bevelSize: 0.05,
-      bevelSegments: 2,
-    });
-    const floorMat = this.woodMaterial("#d49a6a", [0.28, 0.28], 0.45);
-    const slab = new THREE.Mesh(slabGeo, [floorMat, this.paint(PAINT.slabSide, 0.9)]);
-    slab.rotation.x = -Math.PI / 2;
-    slab.position.y = -SLAB_D - 0.05;
-    this.scene.add(slab);
-    // a darker step under the slab
-    const step = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(shape, { depth: 0.35, bevelEnabled: false }),
-      this.paint("#241a1f", 0.95),
-    );
-    step.rotation.x = -Math.PI / 2;
-    step.scale.set(0.985, 0.985, 1);
-    step.position.set(-0.1, -SLAB_D - 0.42, 0);
-    this.scene.add(step);
-
-    // Rug under the reading tables
-    const rug = new THREE.Mesh(
-      new THREE.PlaneGeometry(15, 8.6),
-      new THREE.MeshStandardMaterial({ map: bigRugTexture(), roughness: 0.95 }),
-    );
-    rug.rotation.x = -Math.PI / 2;
-    rug.position.set(-2.1, 0.006, -0.75);
-    this.scene.add(rug);
-
-    // Walls: painted faces, warm trim on the cut edges and window reveals.
-    const wallMats = [this.paint(PAINT.wall, 0.85), this.paint(PAINT.trim, 0.7)];
-    const back = this.wallMesh(HALF_W - x0, [BACK_WINDOW], x0, wallMats);
-    back.position.set(x0, 0, Z_BACK - WALL_T);
-    this.scene.add(back);
-    const left = this.wallMesh(Z_FRONT - Z_BACK, [LEFT_WINDOW], Z_BACK, wallMats);
-    left.rotation.y = -Math.PI / 2;
-    left.position.set(-HALF_W, 0, Z_BACK);
-    this.scene.add(left);
-
-    // Wainscot, chair rail, skirting and crown moulding along both walls.
-    const wain = this.paint(PAINT.wainscot, 0.75);
-    const trim = this.paint(PAINT.trim, 0.6);
-    const runs: { from: THREE.Vector3; len: number; along: "x" | "z" }[] = [
-      { from: new THREE.Vector3(-HALF_W, 0, Z_BACK), len: HALF_W * 2, along: "x" },
-      { from: new THREE.Vector3(-HALF_W, 0, Z_BACK), len: Z_FRONT - Z_BACK, along: "z" },
-    ];
-    for (const r of runs) {
-      const piece = (h: number, y: number, depth: number, mat: THREE.Material) => {
-        const geo =
-          r.along === "x" ? new THREE.BoxGeometry(r.len, h, depth) : new THREE.BoxGeometry(depth, h, r.len);
-        const m = new THREE.Mesh(geo, mat);
-        if (r.along === "x") m.position.set(r.from.x + r.len / 2, y, r.from.z + depth / 2);
-        else m.position.set(r.from.x + depth / 2, y, r.from.z + r.len / 2);
-        this.scene.add(m);
-      };
-      piece(1.0, 0.5, 0.05, wain);
-      piece(0.07, 1.02, 0.09, trim);
-      piece(0.16, 0.08, 0.08, trim);
-      piece(0.26, WALL_H - 0.13, 0.24, trim);
-    }
-
-    // Windows: frame, glazing bars and a snowy view set into the wall thickness.
-    const view = winter ?? fallbackWinter();
-    const placeWindow = (w: Win, pos: THREE.Vector3, rotY: number, crop: [number, number]) => {
-      const g = new THREE.Group();
-      g.position.copy(pos);
-      g.rotation.y = rotY;
-      const apex = w.spring + w.w / 2;
-      const ring = new THREE.Shape();
-      const hw = w.w / 2 + 0.16;
-      ring.moveTo(-hw, w.bottom - 0.16);
-      ring.lineTo(hw, w.bottom - 0.16);
-      ring.lineTo(hw, w.spring);
-      ring.absarc(0, w.spring, hw, 0, Math.PI, false);
-      ring.lineTo(-hw, w.bottom - 0.16);
-      ring.holes.push(archPath(0, w.w, w.bottom, w.spring));
-      const frame = new THREE.Mesh(
-        new THREE.ExtrudeGeometry(ring, { depth: 0.08, bevelEnabled: false, curveSegments: 20 }),
-        this.paint(PAINT.frame, 0.5),
-      );
-      g.add(frame);
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(w.w + 0.5, 0.08, 0.3), this.paint(PAINT.frame, 0.5));
-      sill.position.set(0, w.bottom - 0.2, 0.1);
-      g.add(sill);
-
-      const bars = this.paint("#f4ead2", 0.5);
-      const zM = -WALL_T * 0.45;
-      const r = w.w / 2;
-      for (const fx of [-1 / 4, 1 / 4]) {
-        const dx = fx * w.w;
-        const top = w.spring + Math.sqrt(Math.max(0, r * r - dx * dx));
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, top - w.bottom, 0.05), bars);
-        bar.position.set(dx, (top + w.bottom) / 2, zM);
-        g.add(bar);
-      }
-      const mid = new THREE.Mesh(new THREE.BoxGeometry(0.08, apex - w.bottom, 0.06), bars);
-      mid.position.set(0, (apex + w.bottom) / 2, zM);
-      g.add(mid);
-      for (let y = w.bottom + 0.9; y < w.spring + 0.01; y += 0.9) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(w.w, 0.05, 0.05), bars);
-        bar.position.set(0, y, zM);
-        g.add(bar);
-      }
-
-      const tex = view.clone();
-      tex.repeat.set(0.42, 0.62);
-      tex.offset.set(crop[0], crop[1]);
-      tex.needsUpdate = true;
-      const outside = new THREE.Mesh(
-        new THREE.PlaneGeometry(w.w + 0.3, apex - w.bottom + 0.3),
-        new THREE.MeshBasicMaterial({ map: tex, color: "#c9d3ea" }),
-      );
-      outside.position.set(0, (apex + w.bottom) / 2, -WALL_T + 0.02);
-      g.add(outside);
-
-      // snow drifting past the glass
-      const n = 140;
-      const pts = new Float32Array(n * 3);
-      for (let i = 0; i < n; i++) {
-        pts[i * 3] = (Math.random() - 0.5) * w.w;
-        pts[i * 3 + 1] = w.bottom + Math.random() * (apex - w.bottom);
-        pts[i * 3 + 2] = -WALL_T + 0.06 + Math.random() * 0.12;
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(pts, 3));
-      const snow = new THREE.Points(
-        geo,
-        new THREE.PointsMaterial({
-          size: 0.06,
-          map: radialTexture("rgba(255,255,255,1)", "rgba(255,255,255,0)"),
-          transparent: true,
-          depthWrite: false,
-          color: "#f4f8ff",
-        }),
-      );
-      g.add(snow);
-      this.snowfalls.push({ points: snow, top: apex, bottom: w.bottom });
-
-      // a cool glow on the floor below the window
-      const pool = new THREE.Mesh(
-        new THREE.PlaneGeometry(w.w + 1.4, 2.6),
-        new THREE.MeshBasicMaterial({
-          map: radialTexture("rgba(150,180,255,0.22)", "rgba(150,180,255,0)"),
-          transparent: true,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        }),
-      );
-      pool.rotation.x = -Math.PI / 2;
-      pool.position.set(0, 0.01, 1.2);
-      g.add(pool);
-      this.scene.add(g);
+  private buildShell(d: Dims) {
+    for (const c of this.shell.children) (c as THREE.Mesh).geometry?.dispose();
+    this.shell.clear();
+    const m = this.shellMats;
+    const ZF = ZB + d.D;
+    const x0 = -HW - WALL_T;
+    const x1 = HW + WALL_T;
+    const z0 = ZB - WALL_T;
+    const len = ZF - z0;
+    const box = (w: number, h: number, dd: number, x: number, y: number, z: number, mat: THREE.Material | THREE.Material[], shadow = true) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, dd), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = shadow;
+      mesh.receiveShadow = true;
+      this.shell.add(mesh);
+      return mesh;
     };
-    placeWindow(BACK_WINDOW, new THREE.Vector3(BACK_WINDOW.c, 0, Z_BACK), 0, [0.3, 0.3]);
-    placeWindow(LEFT_WINDOW, new THREE.Vector3(-HALF_W, 0, LEFT_WINDOW.c), Math.PI / 2, [0.05, 0.25]);
 
+    // floor slab and a dark step beneath it, like a model on a plinth
+    box(x1 - x0, SLAB_D, len, 0, -SLAB_D / 2, (z0 + ZF) / 2, [m.side, m.side, m.floor, m.side, m.side, m.side], false);
+    box(x1 - x0 - 0.36, 0.35, len - 0.36, 0, -SLAB_D - 0.175, (z0 + ZF) / 2 - 0.0, m.step, false);
+    const floor = this.shell.children[0] as THREE.Mesh;
+    const fm = (floor.material as THREE.MeshStandardMaterial[])[2];
+    fm.map?.repeat.set((x1 - x0) * 0.3, len * 0.3);
+
+    // side walls, panelled oak, cut clean at the open end
+    for (const s of [-1, 1]) {
+      box(WALL_T, WALL_H, len, s * (HW + WALL_T / 2), WALL_H / 2, (z0 + ZF) / 2, [m.wall[0], m.wall[0], m.trim, m.trim, m.trim, m.wall[0]]);
+      // frieze along the top with its gilt band of lettering
+      box(0.08, 0.55, len - WALL_T, s * (HW - 0.04), WALL_H - 0.55, (ZB + ZF) / 2, m.frieze, false);
+      box(0.3, 0.22, len - WALL_T, s * (HW - 0.12), WALL_H - 0.16, (ZB + ZF) / 2, m.trim);
+      box(0.22, 0.14, len - WALL_T, s * (HW - 0.09), WALL_H - 0.92, (ZB + ZF) / 2, m.trim);
+    }
+    const fmap = m.frieze.map;
+    if (fmap) fmap.repeat.set(len / 6, 1);
+
+    // back wall with the opening for the great window
+    const s = new THREE.Shape();
+    s.moveTo(x0, 0);
+    s.lineTo(x1, 0);
+    s.lineTo(x1, WALL_H);
+    s.lineTo(x0, WALL_H);
+    s.lineTo(x0, 0);
+    s.holes.push(gothicPath(0, WIN.w, WIN.bottom, WIN.spring));
+    const back = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: WALL_T, bevelEnabled: false, curveSegments: 24 }), [m.wall[0], m.trim]);
+    back.position.set(0, 0, ZB - WALL_T);
+    back.castShadow = back.receiveShadow = true;
+    this.shell.add(back);
+    box(2 * HW, 0.55, 0.08, 0, WALL_H - 0.55, ZB + 0.04, m.frieze, false);
+    box(2 * HW, 0.22, 0.3, 0, WALL_H - 0.16, ZB + 0.12, m.trim);
+
+    // dust fills the hall, the sun's shadow box follows it
+    if (this.dust) {
+      this.dust.position.set(-HW + 0.5, 0.6, ZB + 0.5);
+      this.dust.scale.set(2 * HW - 1, 6.5, d.D - 1);
+    }
+    const cz = ZB + d.D / 2;
+    this.key.target.position.set(0, 0, cz);
+    this.key.position.copy(this.key.target.position).addScaledVector(SUN_DIR, -40);
+    const r = Math.hypot(2 * HW + 2, d.D, WALL_H) / 2 + 2;
+    const sc = this.key.shadow.camera;
+    sc.left = -r;
+    sc.right = r;
+    sc.top = r;
+    sc.bottom = -r;
+    sc.near = 40 - r - 4;
+    sc.far = 40 + r + 4;
+    sc.updateProjectionMatrix();
+    this.key.target.updateMatrixWorld();
+    this.shadowsDirty = true;
   }
 
-  private buildTables() {
-    const topMat = this.woodMaterial("#c98a5a", [2, 0.6], 0.35);
-    const legMat = this.woodMaterial("#7a4a2c", [1, 1], 0.5);
-    const seatMat = this.paint("#a8322c", 0.7);
-    const chairParts: THREE.BufferGeometry[] = [];
-    const backrest = new THREE.BoxGeometry(0.46, 0.46, 0.05);
-    backrest.translate(0, 0.74, -0.2);
-    chairParts.push(backrest);
-    for (const [lx, lz] of [
-      [-0.2, -0.19],
-      [0.2, -0.19],
-      [-0.2, 0.19],
-      [0.2, 0.19],
-    ]) {
-      const leg = new THREE.BoxGeometry(0.05, 0.46, 0.05);
-      leg.translate(lx, 0.23, lz);
-      chairParts.push(leg);
+  /* ---------------------------------------------------------------- */
+  /* Layout: placing every piece, and growing from one layout to the next */
+  /* ---------------------------------------------------------------- */
+
+  private makePiece(key: string): THREE.Object3D | null {
+    const kind = key.split(":")[0];
+    let obj: THREE.Object3D | null = null;
+    if (kind === "back") obj = this.makeBackWall();
+    else if (kind === "bay") {
+      this.bayTemplate ??= this.makeBay();
+      obj = this.bayTemplate.clone();
+    } else if (kind === "deco") obj = this.makeDecoCase(key);
+    else if (kind === "newel") obj = this.makeNewel();
+    else if (kind === "table") {
+      const k = Number(key.split(":")[1]);
+      const variant = k % 2;
+      this.tableTemplates[variant] ??= this.makeTable(variant);
+      obj = this.tableTemplates[variant]!.clone();
+    } else if (kind === "desk") obj = this.makeDesk();
+    else if (kind === "tree") obj = this.makeTree();
+    else if (kind === "globe") obj = this.makeGlobe();
+    else if (kind === "plant" || kind === "plant2") obj = this.makePlant();
+    if (obj) {
+      enableShadows(obj);
+      this.scene.add(obj);
     }
-    const chairGeo = mergeGeometries(chairParts)!;
-    const seatGeo = new THREE.BoxGeometry(0.48, 0.07, 0.46);
-    seatGeo.translate(0, 0.48, 0);
-    const n = TABLES.length * 6;
-    const chairs = new THREE.InstancedMesh(chairGeo, legMat, n);
-    const seats = new THREE.InstancedMesh(seatGeo, seatMat, n);
-    let ci = 0;
+    return obj;
+  }
+
+  private put(obj: THREE.Object3D, p: Place) {
+    obj.position.set(p.x, p.y, p.z);
+    const light = obj as THREE.PointLight;
+    if (light.isPointLight) {
+      light.intensity = (light.userData.base as number) * p.s;
+      return;
+    }
+    obj.rotation.y = p.rotY;
+    const s = Math.max(p.s, 0.0001);
+    obj.scale.set(s * p.w, s, s * p.d);
+    obj.visible = p.s > 0.002;
+  }
+
+  /**
+   * Moves the hall to a new layout. Animated, the walls stretch towards the
+   * camera, the furniture slides along and anything new grows out of the floor.
+   */
+  private applyLayout(to: Layout, animate: boolean, onFrame?: (k: number) => void) {
+    const fromDims = { ...this.dims };
+    const from = new Map(this.placed);
+    const first = !this.layout;
+    this.layout = to;
+    for (const key of to.places.keys()) {
+      if (!this.pieces.has(key)) {
+        const obj = this.makePiece(key);
+        if (obj) this.pieces.set(key, obj);
+      }
+    }
+    const keys = new Set([...from.keys(), ...to.places.keys()]);
+    const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
+    const frame = (k: number) => {
+      const dims: Dims = { D: lerp(fromDims.D, to.D, k) };
+      this.dims = dims;
+      this.buildShell(dims);
+      for (const key of keys) {
+        const obj = this.pieces.get(key);
+        const b0 = to.places.get(key);
+        const a0 = from.get(key);
+        if (!obj || (!a0 && !b0)) continue;
+        const a = a0 ?? { ...b0!, s: 0 };
+        const b = b0 ?? { ...a0!, s: 0 };
+        // new pieces wait for the floor to reach them, then pop up; old ones sink away early
+        const kk = a0 ? k : THREE.MathUtils.clamp((k - 0.55) / 0.45, 0, 1);
+        const ks = a0 ? (b0 ? kk : THREE.MathUtils.clamp(k / 0.5, 0, 1)) : easeOutBack(kk);
+        const p: Place = {
+          x: lerp(a.x, b.x, kk),
+          y: lerp(a.y, b.y, kk),
+          z: lerp(a.z, b.z, kk),
+          rotY: lerp(a.rotY, b.rotY, kk),
+          s: lerp(a.s, b.s, ks),
+          w: lerp(a.w, b.w, kk),
+          d: lerp(a.d, b.d, kk),
+        };
+        this.placed.set(key, p);
+        this.put(obj, p);
+      }
+      onFrame?.(k);
+      if (this.mode === "hall" || this.growing) {
+        this.updateHallPose();
+        this.camPos.copy(this.hallPos);
+        this.camLook.copy(this.hallLook);
+      }
+    };
+    const finish = () => {
+      for (const key of keys) {
+        if (to.places.has(key)) continue;
+        const obj = this.pieces.get(key);
+        if (obj && !(obj as THREE.PointLight).isPointLight) {
+          this.scene.remove(obj);
+          this.pieces.delete(key);
+          this.placed.delete(key);
+        }
+      }
+    };
+    if (!animate || first) {
+      frame(1);
+      finish();
+      return Promise.resolve();
+    }
+    return this.tween(GROW_MS, frame, (k) => k).then(finish);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The architecture                                                   */
+  /* ---------------------------------------------------------------- */
+
+  /** A turned baluster, as on the gallery rails. */
+  private balusterGeometry(h: number) {
+    const pts: THREE.Vector2[] = [];
+    const prof: [number, number][] = [
+      [0.07, 0],
+      [0.07, 0.06],
+      [0.045, 0.09],
+      [0.05, 0.16],
+      [0.075, 0.32],
+      [0.068, 0.45],
+      [0.035, 0.6],
+      [0.028, 0.7],
+      [0.05, 0.78],
+      [0.06, 0.86],
+      [0.06, 1],
+    ];
+    for (const [r, y] of prof) pts.push(new THREE.Vector2(r, y * h));
+    return new THREE.LatheGeometry(pts, 10);
+  }
+
+  /**
+   * One bay of the arcade, in the frame of its wall: x along the wall, centred
+   * on the bay; +z into the hall. Two columns carry a flat arch; above it the
+   * gallery with its balustrade, and against the wall the gallery's own bookcase.
+   */
+  private makeBay() {
+    const g = new THREE.Group();
+    const oak = this.woodMaterial(PAINT.gallery, [0.6, 0.6], 0.45);
+    const dark = this.woodMaterial(PAINT.caseDark, [0.6, 0.6], 0.6);
+    const panel = this.woodMaterial(PAINT.panel, [0.5, 0.5], 0.55);
+    const zA = GAL_D - 0.16; // centre line of the arcade
+
+    // the wall behind, panelled from floor to frieze
+    const back = new THREE.Mesh(new THREE.BoxGeometry(BAY, WALL_H - 1.1, 0.04), panel);
+    back.position.set(0, (WALL_H - 1.1) / 2, 0.02);
+    g.add(back);
+
+    // columns with a base and a capital
+    for (const s of [-1, 1]) {
+      const x = (s * BAY) / 2;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(COL_R, COL_R * 1.08, SPRING - 0.5, 16), oak);
+      shaft.position.set(x, 0.3 + (SPRING - 0.5) / 2, zA);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.3, 0.46), dark);
+      base.position.set(x, 0.15, zA);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.42), dark);
+      cap.position.set(x, SPRING - 0.1, zA);
+      g.add(shaft, base, cap);
+    }
+    // the spandrel with its flat arch
+    const c = 0.25;
+    const sp = new THREE.Shape();
+    sp.moveTo(-BAY / 2, GAL_Y);
+    sp.lineTo(-BAY / 2, SPRING);
+    sp.lineTo(-BAY / 2 + c, SPRING);
+    sp.absellipse(0, SPRING, BAY / 2 - c, APEX - SPRING, Math.PI, 0, true);
+    sp.lineTo(BAY / 2, SPRING);
+    sp.lineTo(BAY / 2, GAL_Y);
+    sp.lineTo(-BAY / 2, GAL_Y);
+    const spandrel = new THREE.Mesh(new THREE.ExtrudeGeometry(sp, { depth: 0.3, bevelEnabled: false, curveSegments: 20 }), oak);
+    spandrel.position.set(0, 0, zA - 0.15);
+    g.add(spandrel);
+    // keystone
+    const key = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.36), dark);
+    key.position.set(0, APEX + 0.06, zA);
+    g.add(key);
+
+    // gallery floor, with a moulded fascia along its edge
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(BAY, GAL_FLOOR, GAL_D), oak);
+    floor.position.set(0, GAL_Y + GAL_FLOOR / 2, GAL_D / 2);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(BAY, 0.12, 0.1), dark);
+    fascia.position.set(0, GAL_Y + GAL_FLOOR - 0.04, GAL_D + 0.03);
+    const soffit = new THREE.Mesh(new THREE.BoxGeometry(BAY, 0.08, GAL_D - 0.3), dark);
+    soffit.position.set(0, GAL_Y - 0.04, (GAL_D - 0.3) / 2);
+    g.add(floor, fascia, soffit);
+
+    // balustrade: bottom rail, turned balusters, handrail, a post at each column
+    const top = GAL_Y + GAL_FLOOR;
+    const zR = GAL_D - 0.14;
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(BAY, 0.1, 0.22), oak);
+    rail.position.set(0, top + 0.05, zR);
+    const hand = new THREE.Mesh(new THREE.BoxGeometry(BAY, 0.11, 0.26), oak);
+    hand.position.set(0, top + RAIL_H - 0.055, zR);
+    g.add(rail, hand);
+    const count = Math.floor(BAY / 0.19);
+    const bal = new THREE.InstancedMesh(this.balusterGeometry(RAIL_H - 0.21), oak, count);
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) {
+      m4.makeTranslation(-BAY / 2 + (i + 0.5) * (BAY / count), top + 0.1, zR);
+      bal.setMatrixAt(i, m4);
+    }
+    g.add(bal);
+    for (const s of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, RAIL_H + 0.12, 0.3), dark);
+      post.position.set((s * BAY) / 2, top + (RAIL_H + 0.12) / 2, zR);
+      g.add(post);
+    }
+
+    // the gallery bookcase, floor of the gallery to the frieze
+    const y0 = top;
+    const h = WALL_H - 1.2 - y0;
+    this.caseFrame(g, BAY - 0.08, h, 0.42, y0, 0.23, 4, 7711, PAINT.case, PAINT.caseDark);
+    // a little brass sconce glowing between bays
+    const sconce = new THREE.Mesh(
+      new THREE.SphereGeometry(0.09, 12, 8),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.3, 1.2), toneMapped: false }),
+    );
+    sconce.position.set(BAY / 2, top + 1.9, 0.5);
+    g.add(sconce);
+    return g;
+  }
+
+  /**
+   * A bookcase's carcass with old books on its shelves. Used for the gallery
+   * cases, the cases flanking the window and the bays nobody has taken yet.
+   */
+  private caseFrame(
+    parent: THREE.Object3D,
+    w: number,
+    h: number,
+    d: number,
+    y0: number,
+    z: number,
+    rows: number,
+    seed: number,
+    color: string,
+    darkColor: string,
+    skipRows: number[] = [],
+  ) {
+    const wood = this.woodMaterial(color, [0.5, 0.5], 0.55);
+    const woodDark = this.paint(darkColor, 0.8);
+    const parts: THREE.BufferGeometry[] = [];
+    const add = (bw: number, bh: number, bd: number, x: number, y: number, zz: number) => {
+      const b = new THREE.BoxGeometry(bw, bh, bd);
+      b.translate(x, y, zz);
+      parts.push(b);
+    };
+    for (const s of [-1, 1]) add(0.1, h, d, s * (w / 2 - 0.05), y0 + h / 2, z);
+    const rowH = (h - 0.32) / rows;
+    for (let r = 0; r <= rows; r++) add(w - 0.12, 0.05, d - 0.03, 0, y0 + 0.14 + r * rowH - 0.025, z);
+    add(w + 0.06, 0.14, d + 0.05, 0, y0 + 0.07, z + 0.01);
+    add(w + 0.16, 0.16, d + 0.1, 0, y0 + h - 0.02, z + 0.03);
+    parent.add(new THREE.Mesh(mergeGeometries(parts)!, wood));
+    const back = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.03), woodDark);
+    back.position.set(0, y0 + h / 2, z - d / 2 + 0.02);
+    parent.add(back);
+
+    const per = Math.ceil((w / 0.13) * rows);
+    const deco = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.75 }), per);
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    // old leather bindings: browns, ox-blood, faded navy, a little gilt
+    const cols = ["#5a2a17", "#7a3b1e", "#3d1f12", "#8c4a26", "#6b1f1a", "#2a3346", "#4a3a22", "#9a6a35", "#2f4a33", "#a0522d", "#c8a46a"];
+    let di = 0;
+    for (let r = 0; r < rows; r++) {
+      if (skipRows.includes(r)) continue;
+      let cx = -w / 2 + 0.12;
+      const maxH = rowH - 0.1;
+      while (cx < w / 2 - 0.2 && di < per) {
+        const sd = seed * 31 + r * 131 + di;
+        if (rand(sd + 7) > 0.95) {
+          cx += 0.18;
+          continue;
+        }
+        const t = 0.07 + rand(sd) * 0.07;
+        const bh = maxH * (0.72 + rand(sd + 1) * 0.26);
+        const lean = rand(sd + 2) > 0.94 ? 0.1 : 0;
+        q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -lean);
+        m4.compose(new THREE.Vector3(cx + t / 2 + lean * 0.3, y0 + 0.14 + r * rowH + bh / 2, z + 0.03), q, new THREE.Vector3(t, bh, d * 0.72));
+        deco.setMatrixAt(di, m4);
+        deco.setColorAt(di, new THREE.Color(cols[Math.floor(rand(sd + 3) * cols.length)]));
+        cx += t + 0.008 + lean * 0.4;
+        di++;
+      }
+    }
+    deco.count = di;
+    deco.instanceMatrix.needsUpdate = true;
+    parent.add(deco);
+  }
+
+  /** A bay whose bookcase is not anyone's yet: full of old volumes. */
+  private makeDecoCase(key: string) {
+    const g = new THREE.Group();
+    const seed = Array.from(key).reduce((a, ch) => a * 7 + ch.charCodeAt(0), 3) % 9973;
+    this.caseFrame(g, CASE_W, CASE_H, CASE_D, 0, CASE_D / 2 + 0.02, CASE_ROWS, seed, PAINT.case, PAINT.caseDark);
+    return g;
+  }
+
+  /** The newel post at the open end of a gallery, crowned with a great wooden ball. */
+  private makeNewel() {
+    const g = new THREE.Group();
+    const oak = this.woodMaterial(PAINT.gallery, [0.6, 0.6], 0.35);
+    const top = GAL_Y + GAL_FLOOR + RAIL_H + 0.3;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.42, top, 0.42), oak);
+    post.position.y = top / 2;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.56), oak);
+    cap.position.y = top + 0.07;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.16, 0.18, 16), oak);
+    neck.position.y = top + 0.23;
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.34, 32, 20), this.woodMaterial("#9a5c34", [1, 1], 0.22));
+    ball.position.y = top + 0.62;
+    g.add(post, cap, neck, ball);
+    return g;
+  }
+
+  /**
+   * The back wall: the great pointed window with its tracery and leaded
+   * lights, a winter afternoon outside, and tall bookcases either side.
+   */
+  private makeBackWall() {
+    const g = new THREE.Group();
+    const view = this.winterView ?? fallbackWinter();
+    const stone = this.paint("#c9a272", 0.7);
+    const w = WIN.w;
+    const zM = -WALL_T * 0.5;
+
+    // outside: the snowy view, lit by a bright low sun
+    const tex = view.clone();
+    tex.repeat.set(0.5, 0.8);
+    tex.offset.set(0.25, 0.12);
+    tex.needsUpdate = true;
+    const outside = new THREE.Mesh(
+      new THREE.PlaneGeometry(w + 0.4, WIN_APEX - WIN.bottom + 0.4),
+      new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.75, 1.45, 1.05) }),
+    );
+    outside.position.set(0, (WIN_APEX + WIN.bottom) / 2, -WALL_T - 0.05);
+    outside.userData.noShadow = true;
+    g.add(outside);
+    // leaded glass, warm and a little coloured in the head
+    const glassShape = gothicShape(0, w, WIN.bottom, WIN.spring);
+    const glassGeo = new THREE.ShapeGeometry(glassShape, 24);
+    const uv = glassGeo.attributes.uv as THREE.BufferAttribute;
+    const pos = glassGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, (pos.getX(i) + w / 2) / w, (pos.getY(i) - WIN.bottom) / (WIN_APEX - WIN.bottom));
+    const glass = new THREE.Mesh(
+      glassGeo,
+      new THREE.MeshBasicMaterial({
+        map: leadedGlassTexture(),
+        transparent: true,
+        color: new THREE.Color(1.6, 1.3, 0.95),
+        depthWrite: false,
+      }),
+    );
+    glass.position.z = zM;
+    glass.userData.noShadow = true;
+    g.add(glass);
+
+    // tracery: mullions, a transom and a rose in the head
+    const bars: THREE.BufferGeometry[] = [];
+    const bar = (bw: number, bh: number, x: number, y: number) => {
+      const b = new THREE.BoxGeometry(bw, bh, 0.16);
+      b.translate(x, y, zM);
+      bars.push(b);
+    };
+    for (const fx of [-1 / 3, 0, 1 / 3]) {
+      const x = fx * w;
+      const topY = WIN.spring + (fx === 0 ? 1.2 : 0.5);
+      bar(fx === 0 ? 0.14 : 0.1, topY - WIN.bottom, x, (topY + WIN.bottom) / 2);
+    }
+    bar(w, 0.1, 0, WIN.spring - 0.1);
+    bar(w, 0.07, 0, WIN.bottom + (WIN.spring - WIN.bottom) * 0.5);
+    const rose = new THREE.TorusGeometry(0.5, 0.06, 8, 40);
+    rose.translate(0, WIN.spring + 1.75, zM);
+    bars.push(rose);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const petal = new THREE.TorusGeometry(0.16, 0.035, 6, 20);
+      petal.translate(Math.cos(a) * 0.3, WIN.spring + 1.75 + Math.sin(a) * 0.3, zM);
+      bars.push(petal);
+    }
+    for (const sx of [-1, 1]) {
+      const arch = new THREE.TorusGeometry(w / 6, 0.05, 6, 24, Math.PI);
+      arch.translate((sx * w) / 6, WIN.spring + 0.5, zM);
+      bars.push(arch);
+    }
+    g.add(new THREE.Mesh(mergeGeometries(bars)!, stone));
+    // a deep stone reveal and a sill
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.12, 0.45), stone);
+    sill.position.set(0, WIN.bottom - 0.06, 0.12);
+    g.add(sill);
+    const hood = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(gothicRing(0, w, WIN.bottom, WIN.spring, 0.22), { depth: 0.12, bevelEnabled: false, curveSegments: 24 }),
+      stone,
+    );
+    hood.position.z = 0.0;
+    g.add(hood);
+
+    // snow drifting past the glass
+    const n = 180;
+    const pts = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      pts[i * 3] = (Math.random() - 0.5) * w;
+      pts[i * 3 + 1] = WIN.bottom + Math.random() * (WIN_APEX - WIN.bottom);
+      pts[i * 3 + 2] = -WALL_T - 0.02 + Math.random() * 0.1;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pts, 3));
+    const snow = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        size: 0.06,
+        map: radialTexture("rgba(255,255,255,1)", "rgba(255,255,255,0)"),
+        transparent: true,
+        depthWrite: false,
+        color: "#fff6ea",
+      }),
+    );
+    g.add(snow);
+    this.snowfalls.push({ points: snow, top: WIN_APEX, bottom: WIN.bottom });
+
+    // tall bookcases either side of the window, up to the frieze
+    const side = HW - GAL_D - w / 2 - 0.55;
+    for (const s of [-1, 1]) {
+      const cx = s * (w / 2 + 0.35 + side / 2);
+      const holder = new THREE.Group();
+      holder.position.x = cx;
+      this.caseFrame(holder, side, WALL_H - 1.3, 0.5, 0, 0.27, 10, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
+      g.add(holder);
+    }
+
+    // the shaft of sunlight
+    g.add(this.makeSunbeam());
+    return g;
+  }
+
+  /** A soft volume of light from the window, fading as it falls into the hall. */
+  private makeSunbeam() {
+    const w = WIN.w * 0.92;
+    const y0 = WIN.bottom + 0.2;
+    const y1 = WIN.spring + 1.6;
+    const L = 16;
+    const corners = [
+      new THREE.Vector3(-w / 2, y0, 0.05),
+      new THREE.Vector3(w / 2, y0, 0.05),
+      new THREE.Vector3(w / 2, y1, 0.05),
+      new THREE.Vector3(-w / 2, y1, 0.05),
+    ];
+    const far = corners.map((c) => c.clone().addScaledVector(SUN_DIR, L).add(new THREE.Vector3(c.x * 0.15, 0, 0)));
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i];
+      const b = corners[(i + 1) % 4];
+      const fa = far[i];
+      const fb = far[(i + 1) % 4];
+      for (const [p, u, v] of [
+        [a, 0, 0],
+        [b, 1, 0],
+        [fb, 1, 1],
+        [a, 0, 0],
+        [fb, 1, 1],
+        [fa, 0, 1],
+      ] as [THREE.Vector3, number, number][]) {
+        positions.push(p.x, p.y, p.z);
+        uvs.push(u, v);
+      }
+    }
+    // a few inner sheets give the beam body from every angle
+    for (const f of [0.3, 0.5, 0.7]) {
+      const a = corners[0].clone().lerp(corners[3], f);
+      const b = corners[1].clone().lerp(corners[2], f);
+      const fa = far[0].clone().lerp(far[3], f);
+      const fb = far[1].clone().lerp(far[2], f);
+      for (const [p, u, v] of [
+        [a, 0, 0],
+        [b, 1, 0],
+        [fb, 1, 1],
+        [a, 0, 0],
+        [fb, 1, 1],
+        [fa, 0, 1],
+      ] as [THREE.Vector3, number, number][]) {
+        positions.push(p.x, p.y, p.z);
+        uvs.push(u, v);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: new THREE.Color(1.0, 0.72, 0.4) }, uStrength: { value: 0.085 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `varying vec2 vUv; uniform vec3 uColor; uniform float uStrength;
+        void main(){
+          float along = pow(1.0 - vUv.y, 1.5) * smoothstep(0.0, 0.05, vUv.y);
+          float across = pow(sin(3.14159 * vUv.x), 0.7);
+          gl_FragColor = vec4(uColor * uStrength * along * across, 1.0);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const beam = new THREE.Mesh(geo, mat);
+    beam.userData.noShadow = true;
+    beam.frustumCulled = false;
+    return beam;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Furniture                                                          */
+  /* ---------------------------------------------------------------- */
+
+  /** A computer monitor on a stand, its screen glowing. */
+  private monitor(parent: THREE.Object3D, x: number, z: number, rotY: number) {
+    const g = new THREE.Group();
+    const black = new THREE.MeshStandardMaterial({ color: "#1a1a1c", roughness: 0.4, metalness: 0.3 });
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.16), black);
+    foot.position.y = 0.008;
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.2, 0.03), black);
+    neck.position.set(0, 0.11, -0.04);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.36, 0.035), black);
+    body.position.set(0, 0.36, -0.03);
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.54, 0.32),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.95, 1.35) }),
+    );
+    screen.position.set(0, 0.36, -0.011);
+    g.add(foot, neck, body, screen);
+    g.position.set(x, TABLE_H + 0.04, z);
+    g.rotation.y = rotY;
+    parent.add(g);
+  }
+
+  /** An open laptop. */
+  private laptop(parent: THREE.Object3D, x: number, z: number, rotY: number) {
+    const g = new THREE.Group();
+    const shell = new THREE.MeshStandardMaterial({ color: "#b9bcc2", roughness: 0.35, metalness: 0.6 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.016, 0.24), shell);
+    base.position.y = 0.008;
+    const lid = new THREE.Group();
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.23, 0.01), shell);
+    back.position.y = 0.115;
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.31, 0.2),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 1.0, 1.3) }),
+    );
+    screen.position.set(0, 0.118, 0.006);
+    lid.add(back, screen);
+    lid.position.set(0, 0.016, -0.12);
+    lid.rotation.x = -0.32;
+    g.add(base, lid);
+    g.position.set(x, TABLE_H + 0.04, z);
+    g.rotation.y = rotY;
+    parent.add(g);
+  }
+
+  /**
+   * One long reading table across the hall: six chairs, two green lamps and,
+   * as in any working library, a few computers and laptops.
+   */
+  private makeTable(variant: number) {
+    const g = new THREE.Group();
+    const topMat = this.woodMaterial("#d08a4c", [2, 0.6], 0.3);
+    const legMat = this.woodMaterial("#7a4526", [1, 1], 0.5);
+    const seatMat = this.woodMaterial("#8a4f2a", [1, 1], 0.5);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(TABLE_W, 0.08, TABLE_D), topMat);
+    top.position.y = TABLE_H;
+    g.add(top);
+    const frameParts: THREE.BufferGeometry[] = [];
+    const apron = new THREE.BoxGeometry(TABLE_W - 0.2, 0.14, TABLE_D - 0.2);
+    apron.translate(0, TABLE_H - 0.1, 0);
+    frameParts.push(apron);
+    for (const lx of [-1, 1]) {
+      for (const lz of [-1, 1]) {
+        const leg = new THREE.BoxGeometry(0.1, TABLE_H, 0.1);
+        leg.translate(lx * (TABLE_W / 2 - 0.15), TABLE_H / 2, lz * (TABLE_D / 2 - 0.15));
+        frameParts.push(leg);
+      }
+    }
+    // a low reading rail down the middle, as on old library tables
+    const rail = new THREE.BoxGeometry(TABLE_W - 0.4, 0.12, 0.08);
+    rail.translate(0, TABLE_H + 0.1, 0);
+    frameParts.push(rail);
+    // six chairs, merged into one frame and one set of seats
+    const chairParts: THREE.BufferGeometry[] = [];
+    const seatParts: THREE.BufferGeometry[] = [];
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
-
-    for (const [cx, z] of TABLES) {
-      const top = new THREE.Mesh(new THREE.BoxGeometry(TABLE_W, 0.08, TABLE_D), topMat);
-      top.position.set(cx, TABLE_H, z);
-      this.scene.add(top);
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(TABLE_W - 0.2, 0.14, TABLE_D - 0.2), legMat);
-      apron.position.set(cx, TABLE_H - 0.1, z);
-      this.scene.add(apron);
-      for (const lx of [-1, 1]) {
-        for (const lz of [-1, 1]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, TABLE_H, 0.1), legMat);
-          leg.position.set(cx + lx * (TABLE_W / 2 - 0.15), TABLE_H / 2, z + lz * (TABLE_D / 2 - 0.15));
-          this.scene.add(leg);
+    let ci = 0;
+    const seats: [number, number][] = [];
+    for (const side of [-1, 1]) {
+      for (let k = -1; k <= 1; k++) {
+        const x = k * 1.45;
+        seats.push([x, side]);
+        // a chair or two pushed back, as if someone just got up
+        const out = rand(ci + variant * 17) > 0.7 ? 0.25 : 0;
+        q.setFromAxisAngle(up, (side === 1 ? 0 : Math.PI) + (rand(ci + 5) - 0.5) * 0.25);
+        m4.compose(new THREE.Vector3(x + (rand(ci) - 0.5) * 0.14, 0, side * (TABLE_D / 2 + 0.25 + out)), q, new THREE.Vector3(1, 1, 1));
+        const backrest = new THREE.BoxGeometry(0.44, 0.42, 0.05);
+        backrest.translate(0, 0.76, 0.2);
+        backrest.applyMatrix4(m4);
+        chairParts.push(backrest);
+        for (const [lx, lz] of [
+          [-0.19, -0.18],
+          [0.19, -0.18],
+          [-0.19, 0.18],
+          [0.19, 0.18],
+        ]) {
+          const leg = new THREE.BoxGeometry(0.045, 0.46, 0.045);
+          leg.translate(lx, 0.23, lz);
+          leg.applyMatrix4(m4);
+          chairParts.push(leg);
         }
-      }
-      for (const lx of [-1, 1]) {
-        this.buildLamp(cx + lx * 1.4, TABLE_H + 0.04, z);
-        this.lightPool(cx + lx * 1.4, TABLE_H + 0.04, z, 1.9, 1.3, 0.45);
-      }
-      // a few books and papers left on the table
-      const colors = ["#b03a2e", "#2b5f8f", "#e0a23a", "#2f7a4f"];
-      for (let k = 0; k < 3; k++) {
-        const s = cx * 13 + z * 7 + k;
-        const b = new THREE.Mesh(
-          new THREE.BoxGeometry(0.34, 0.06, 0.26),
-          this.paint(colors[Math.floor(rand(s) * colors.length)], 0.6),
-        );
-        b.position.set(cx - 0.3 + rand(s + 1) * 0.6, TABLE_H + 0.07 + k * 0.06, z - 0.2 + rand(s + 2) * 0.3);
-        b.rotation.y = (rand(s + 3) - 0.5) * 0.8;
-        this.scene.add(b);
-      }
-      for (const side of [-1, 1]) {
-        for (let k = -1; k <= 1; k++) {
-          q.setFromAxisAngle(up, side === 1 ? 0 : Math.PI);
-          m4.compose(
-            new THREE.Vector3(cx + k * 1.7 + (rand(ci) - 0.5) * 0.14, 0, z + side * (TABLE_D / 2 + 0.3)),
-            q,
-            new THREE.Vector3(1, 1, 1),
-          );
-          chairs.setMatrixAt(ci, m4);
-          seats.setMatrixAt(ci, m4);
-          ci++;
+        for (const lx of [-0.19, 0.19]) {
+          const post = new THREE.BoxGeometry(0.045, 0.5, 0.045);
+          post.translate(lx, 0.72, 0.2);
+          post.applyMatrix4(m4);
+          chairParts.push(post);
         }
+        const seat = new THREE.BoxGeometry(0.46, 0.06, 0.44);
+        seat.translate(0, 0.48, 0);
+        seat.applyMatrix4(m4);
+        seatParts.push(seat);
+        ci++;
       }
     }
-    chairs.instanceMatrix.needsUpdate = true;
-    seats.instanceMatrix.needsUpdate = true;
-    this.scene.add(chairs, seats);
+    g.add(new THREE.Mesh(mergeGeometries(frameParts)!, legMat));
+    g.add(new THREE.Mesh(mergeGeometries(chairParts)!, legMat));
+    g.add(new THREE.Mesh(mergeGeometries(seatParts)!, seatMat));
+    for (const lx of [-0.72, 0.72]) {
+      this.buildLamp(lx, TABLE_H + 0.16, 0, 0.9, g);
+      this.lightPool(lx, TABLE_H + 0.04, 0, 1.8, 1.4, 0.4, g);
+    }
+    // computers, laptops, books and papers at some of the places
+    const kit = variant === 0 ? ["monitor", "laptop", "", "laptop", "books", "monitor"] : ["", "monitor", "laptop", "books", "laptop", ""];
+    seats.forEach(([x, side], i) => {
+      const z = side * (TABLE_D / 2 - 0.32);
+      const face = side === 1 ? 0 : Math.PI;
+      if (kit[i] === "monitor") this.monitor(g, x, z - side * 0.08, face);
+      else if (kit[i] === "laptop") this.laptop(g, x, z, face);
+      else if (kit[i] === "books") this.smallBooks(g, x, TABLE_H + 0.04, z, 3, i * 13 + variant);
+      if (kit[i] && rand(i + 77) > 0.4) {
+        const paper = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.21, 0.3),
+          new THREE.MeshStandardMaterial({ color: "#f3ead6", roughness: 0.9 }),
+        );
+        paper.rotation.set(-Math.PI / 2, 0, (rand(i) - 0.5) * 0.6);
+        paper.position.set(x + 0.36, TABLE_H + 0.045, z + side * 0.05);
+        g.add(paper);
+      }
+    });
+    return g;
   }
 
-  private buildLamp(x: number, y: number, z: number, scale = 1) {
+  private buildLamp(x: number, y: number, z: number, scale = 1, parent: THREE.Object3D = this.scene) {
     const g = new THREE.Group();
     const brass = new THREE.MeshStandardMaterial({ color: "#c9a05a", metalness: 0.85, roughness: 0.3 });
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.03, 24), brass);
@@ -648,11 +1233,11 @@ export class LibraryScene {
     g.add(base, stem, shade, bulb, chainPull);
     g.position.set(x, y, z);
     g.scale.setScalar(scale);
-    this.scene.add(g);
+    parent.add(g);
     return g;
   }
 
-  private lightPool(x: number, y: number, z: number, w: number, d: number, strength = 0.5) {
+  private lightPool(x: number, y: number, z: number, w: number, d: number, strength = 0.5, parent: THREE.Object3D = this.scene) {
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(w, d),
       new THREE.MeshBasicMaterial({
@@ -664,48 +1249,50 @@ export class LibraryScene {
     );
     m.rotation.x = -Math.PI / 2;
     m.position.set(x, y + 0.002, z);
-    this.scene.add(m);
+    parent.add(m);
   }
 
-  private buildDesk() {
+  /** The reading desk where opened books are laid. */
+  private makeDesk() {
+    const g = new THREE.Group();
     const topMat = this.woodMaterial("#d0a27a", [1.2, 0.6], 0.28);
     const legMat = this.woodMaterial("#5e3c25", [1, 1], 0.5);
     const top = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.09, 1.5), topMat);
-    top.position.set(DESK.x, DESK_H, DESK.z);
-    this.scene.add(top);
+    top.position.set(0, DESK_H, 0);
+    g.add(top);
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.6, 1.3), legMat);
-    body.position.set(DESK.x, DESK_H - 0.36, DESK.z);
-    this.scene.add(body);
+    body.position.set(0, DESK_H - 0.36, 0);
+    g.add(body);
     // leather writing inlay
     const inlay = new THREE.Mesh(
       new THREE.PlaneGeometry(1.9, 1.0),
       new THREE.MeshStandardMaterial({ color: "#123d27", roughness: 0.6, map: this.leatherTex }),
     );
     inlay.rotation.x = -Math.PI / 2;
-    inlay.position.set(DESK.x, DESK_H + 0.047, DESK.z);
-    this.scene.add(inlay);
+    inlay.position.set(0, DESK_H + 0.047, 0);
+    g.add(inlay);
 
-    this.buildLamp(DESK.x - 1.05, DESK_H + 0.045, DESK.z - 0.45, 1.25);
-    this.lightPool(DESK.x - 0.4, DESK_H + 0.05, DESK.z - 0.1, 2.6, 1.6, 0.55);
+    this.buildLamp(-1.05, DESK_H + 0.045, -0.45, 1.25, g);
+    this.lightPool(-0.4, DESK_H + 0.05, -0.1, 2.6, 1.6, 0.55, g);
     const deskLight = new THREE.PointLight("#ffd79a", 5, 5, 1.5);
-    deskLight.position.set(DESK.x - 0.6, DESK_H + 0.9, DESK.z - 0.1);
-    this.scene.add(deskLight);
+    deskLight.position.set(0 - 0.6, DESK_H + 0.9, 0 - 0.1);
+    g.add(deskLight);
 
     // tea cup on a saucer
     const china = new THREE.MeshStandardMaterial({ color: "#f4efe6", roughness: 0.25 });
     const saucer = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.08, 0.015, 32), china);
-    saucer.position.set(DESK.x + 1.0, DESK_H + 0.055, DESK.z + 0.15);
+    saucer.position.set(0 + 1.0, DESK_H + 0.055, 0 + 0.15);
     const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.08, 32, 1, true), china);
-    cup.position.set(DESK.x + 1.0, DESK_H + 0.1, DESK.z + 0.15);
+    cup.position.set(0 + 1.0, DESK_H + 0.1, 0 + 0.15);
     const tea = new THREE.Mesh(
       new THREE.CircleGeometry(0.056, 24),
       new THREE.MeshStandardMaterial({ color: "#5a2d0c", roughness: 0.1 }),
     );
     tea.rotation.x = -Math.PI / 2;
-    tea.position.set(DESK.x + 1.0, DESK_H + 0.125, DESK.z + 0.15);
+    tea.position.set(0 + 1.0, DESK_H + 0.125, 0 + 0.15);
     const handle = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.007, 8, 16), china);
-    handle.position.set(DESK.x + 1.07, DESK_H + 0.1, DESK.z + 0.15);
-    this.scene.add(saucer, cup, tea, handle);
+    handle.position.set(0 + 1.07, DESK_H + 0.1, 0 + 0.15);
+    g.add(saucer, cup, tea, handle);
 
     // a small stack of closed books
     const colors = ["#5a1a1a", "#1d3a5a", "#2c4a2a"];
@@ -714,34 +1301,36 @@ export class LibraryScene {
         new THREE.BoxGeometry(0.42, 0.07, 0.3),
         new THREE.MeshStandardMaterial({ map: coverTexture(c), roughness: 0.6 }),
       );
-      b.position.set(DESK.x + 1.0, DESK_H + 0.08 + i * 0.07, DESK.z - 0.4);
+      b.position.set(0 + 1.0, DESK_H + 0.08 + i * 0.07, 0 - 0.4);
       b.rotation.y = (i - 1) * 0.15;
-      this.scene.add(b);
+      g.add(b);
     });
     // inkwell and quill
     const ink = new THREE.Mesh(
       new THREE.CylinderGeometry(0.04, 0.05, 0.07, 16),
       new THREE.MeshStandardMaterial({ color: "#101418", roughness: 0.1, metalness: 0.3 }),
     );
-    ink.position.set(DESK.x + 0.65, DESK_H + 0.08, DESK.z - 0.5);
+    ink.position.set(0 + 0.65, DESK_H + 0.08, 0 - 0.5);
     const quill = new THREE.Mesh(
       new THREE.ConeGeometry(0.025, 0.42, 6),
       new THREE.MeshStandardMaterial({ color: "#eee6d6", roughness: 0.8 }),
     );
-    quill.position.set(DESK.x + 0.62, DESK_H + 0.27, DESK.z - 0.56);
+    quill.position.set(0 + 0.62, DESK_H + 0.27, 0 - 0.56);
     quill.rotation.z = 0.5;
-    this.scene.add(ink, quill);
+    g.add(ink, quill);
 
     // the reader's chair
     const chair = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.55), legMat);
-    chair.position.set(DESK.x, 0.48, DESK.z + 1.05);
+    chair.position.set(0, 0.48, 0 + 1.05);
     const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.6, 0.06), legMat);
-    back.position.set(DESK.x, 0.85, DESK.z + 1.32);
-    this.scene.add(chair, back);
+    back.position.set(0, 0.85, 0 + 1.32);
+    g.add(chair, back);
+    return g;
   }
 
-  private buildTree() {
-    const base = TREE.clone();
+  private makeTree() {
+    const root = new THREE.Group();
+    const base = new THREE.Vector3();
     const tree = new THREE.Group();
     tree.position.copy(base);
     const needles = new THREE.MeshStandardMaterial({ color: "#1d4a2a", roughness: 0.9, flatShading: true });
@@ -830,8 +1419,8 @@ export class LibraryScene {
     starMesh.position.set(0, height + 0.35, -0.025);
     tree.add(starMesh);
     tree.rotation.y = -0.5;
-    tree.scale.setScalar(0.92);
-    this.scene.add(tree);
+    tree.scale.setScalar(0.74);
+    root.add(tree);
 
     // presents
     const gifts: [number, number, number, string, string][] = [
@@ -854,71 +1443,33 @@ export class LibraryScene {
       r1.position.copy(box.position);
       r2.position.copy(box.position);
       r1.rotation.y = r2.rotation.y = gx;
-      this.scene.add(box, r1, r2);
+      root.add(box, r1, r2);
     }
 
     const tl = new THREE.PointLight("#ffb661", 9, 9, 1.5);
     tl.position.set(base.x - 0.6, 2.2, base.z + 1.6);
-    this.scene.add(tl);
+    root.add(tl);
+    return root;
   }
 
+  /** A short stack of closed books lying flat. */
+  private smallBooks(parent: THREE.Object3D, x: number, y: number, z: number, count: number, seed: number) {
+    const cols = ["#5a1a1a", "#1d3a5a", "#2c4a2a", "#7a5a1a", "#4a2a5a", "#8a2f24"];
+    for (let i = 0; i < count; i++) {
+      const w = 0.34 + rand(seed + i) * 0.12;
+      const b = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.07, w * 0.72),
+        new THREE.MeshStandardMaterial({ map: coverTexture(cols[Math.floor(rand(seed + i * 3) * cols.length)]), roughness: 0.6 }),
+      );
+      b.position.set(x, y + 0.035 + i * 0.07, z);
+      b.rotation.y = (rand(seed + i * 7) - 0.5) * 0.7;
+      parent.add(b);
+    }
+  }
 
-  /** Reading corner by the left window, a globe, a plant and a rolling ladder. */
-  private buildFurniture() {
-    const velvet = this.paint("#d0622c", 0.75);
-    const velvetDark = this.paint("#b24f22", 0.8);
+  private makeGlobe() {
     const wood = this.woodMaterial("#8a5530", [1, 1], 0.5);
     const brass = new THREE.MeshStandardMaterial({ color: "#c9a05a", metalness: 0.8, roughness: 0.3 });
-
-    // armchair, facing into the room
-    const chair = new THREE.Group();
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.32, 0.95), velvet);
-    seat.position.set(0, 0.42, 0);
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.14, 0.8), velvet);
-    cushion.position.set(0, 0.64, 0.04);
-    const backrest = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.24), velvetDark);
-    backrest.position.set(0, 0.95, -0.42);
-    chair.add(seat, cushion, backrest);
-    for (const s of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.95), velvetDark);
-      arm.position.set(s * 0.56, 0.72, 0);
-      chair.add(arm);
-      for (const lz of [-0.38, 0.38]) {
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.03, 0.26, 8), wood);
-        leg.position.set(s * 0.42, 0.13, lz);
-        chair.add(leg);
-      }
-    }
-    chair.position.set(-12.4, 0, 4.4);
-    chair.rotation.y = Math.PI / 2 + 0.35;
-    this.scene.add(chair);
-
-    // side table with a little lamp
-    const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 24), wood);
-    tableTop.position.set(-12.9, 0.66, 6.1);
-    const tableLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.64, 8), wood);
-    tableLeg.position.set(-12.9, 0.32, 6.1);
-    const tableFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.04, 16), wood);
-    tableFoot.position.set(-12.9, 0.02, 6.1);
-    const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 8), brass);
-    lampStem.position.set(-12.9, 0.85, 6.1);
-    const lampShade = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.13, 0.22, 0.26, 20, 1, true),
-      new THREE.MeshStandardMaterial({
-        color: "#f6e8c8",
-        emissive: new THREE.Color("#ffcf8a"),
-        emissiveIntensity: 0.9,
-        side: THREE.DoubleSide,
-      }),
-    );
-    lampShade.position.set(-12.9, 1.1, 6.1);
-    this.scene.add(tableTop, tableLeg, tableFoot, lampStem, lampShade);
-    const cornerLight = new THREE.PointLight("#ffc98a", 4, 5, 1.6);
-    cornerLight.position.set(-12.6, 1.4, 5.6);
-    this.scene.add(cornerLight);
-    this.lightPool(-12.6, 0, 5.4, 3.2, 3.2, 0.35);
-
-    // globe on a stand
     const globe = new THREE.Group();
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.0, 10), wood);
     foot.position.y = 0.5;
@@ -935,45 +1486,23 @@ export class LibraryScene {
     meridian.rotation.y = Math.PI / 2;
     meridian.rotation.x = 0.4;
     globe.add(foot, base, sphere, meridian);
-    globe.position.set(10.6, 0, 0.8);
-    this.scene.add(globe);
+    return globe;
+  }
 
-    // potted plant
+  private makePlant() {
+    const g = new THREE.Group();
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.22, 0.5, 16), this.paint("#a6483a", 0.7));
-    pot.position.set(12.9, 0.25, -2.2);
-    this.scene.add(pot);
+    pot.position.y = 0.25;
+    g.add(pot);
     const leafMat = this.paint("#3f8a5a", 0.7);
     for (let i = 0; i < 9; i++) {
       const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.07, 1.1 + rand(i) * 0.5, 4), leafMat);
       const a = (i / 9) * Math.PI * 2;
-      leaf.position.set(12.9 + Math.cos(a) * 0.12, 0.95, -2.2 + Math.sin(a) * 0.12);
+      leaf.position.set(Math.cos(a) * 0.12, 0.95, Math.sin(a) * 0.12);
       leaf.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45);
-      this.scene.add(leaf);
+      g.add(leaf);
     }
-
-    // brass rail along the back bookcases and a rolling ladder
-    const railLen = BACK_CASE_X[BACK_CASE_X.length - 1] - BACK_CASE_X[0] + CASE_W;
-    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, railLen, 8), brass);
-    rail.rotation.z = Math.PI / 2;
-    rail.position.set((BACK_CASE_X[0] + BACK_CASE_X[BACK_CASE_X.length - 1]) / 2, CASE_H - 0.2, Z_BACK + CASE_D + 0.14);
-    this.scene.add(rail);
-    const ladder = new THREE.Group();
-    const ladderWood = this.paint("#c8743a", 0.6);
-    const len = Math.hypot(CASE_H - 0.2, 0.95);
-    for (const s of [-1, 1]) {
-      const side = new THREE.Mesh(new THREE.BoxGeometry(0.06, len, 0.08), ladderWood);
-      side.position.set(s * 0.24, len / 2, 0);
-      ladder.add(side);
-    }
-    for (let y = 0.35; y < len - 0.2; y += 0.36) {
-      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.48, 6), ladderWood);
-      rung.rotation.z = Math.PI / 2;
-      rung.position.set(0, y, 0);
-      ladder.add(rung);
-    }
-    ladder.position.set((BACK_CASE_X[3] + BACK_CASE_X[4]) / 2, 0, Z_BACK + CASE_D + 1.08);
-    ladder.rotation.x = -Math.atan2(0.95, CASE_H - 0.2);
-    this.scene.add(ladder);
+    return g;
   }
 
   private globeTexture() {
@@ -996,13 +1525,13 @@ export class LibraryScene {
 
   private buildAtmosphere() {
     const flake = radialTexture("rgba(255,255,255,1)", "rgba(255,255,255,0)");
-    // dust motes drifting through the lamp light
+    // dust motes drifting through the lamp light; spread over a unit box the room stretches
     const d = 380;
     const dpos = new Float32Array(d * 3);
     for (let i = 0; i < d; i++) {
-      dpos[i * 3] = (Math.random() - 0.5) * (HALF_W * 2 - 2);
-      dpos[i * 3 + 1] = 0.6 + Math.random() * 4.5;
-      dpos[i * 3 + 2] = Z_BACK + 1 + Math.random() * (Z_FRONT - Z_BACK - 2);
+      dpos[i * 3] = Math.random();
+      dpos[i * 3 + 1] = Math.random();
+      dpos[i * 3 + 2] = Math.random();
     }
     const dg = new THREE.BufferGeometry();
     dg.setAttribute("position", new THREE.BufferAttribute(dpos, 3));
@@ -1018,6 +1547,7 @@ export class LibraryScene {
         blending: THREE.AdditiveBlending,
       }),
     );
+    this.dust.frustumCulled = false;
     this.scene.add(this.dust);
   }
 
@@ -1026,20 +1556,13 @@ export class LibraryScene {
   /* ---------------------------------------------------------------- */
 
   private caseTransform(index: number) {
-    if (index < BACK_CASE_X.length) {
-      return {
-        x: BACK_CASE_X[index],
-        z: Z_BACK + CASE_D / 2 + 0.02,
-        rotY: 0,
-        normal: new THREE.Vector3(0, 0, 1),
-      };
-    }
-    const k = (index - BACK_CASE_X.length) % LEFT_CASE_Z.length;
+    const { side, k } = sideOf(index);
+    const sx = side === "left" ? -1 : 1;
     return {
-      x: -HALF_W + CASE_D / 2 + 0.02,
-      z: LEFT_CASE_Z[k],
-      rotY: Math.PI / 2,
-      normal: new THREE.Vector3(1, 0, 0),
+      x: sx * (HW - CASE_D / 2 - 0.02),
+      z: bayZ(k),
+      rotY: side === "left" ? Math.PI / 2 : -Math.PI / 2,
+      normal: new THREE.Vector3(-sx, 0, 0),
     };
   }
 
@@ -1081,7 +1604,7 @@ export class LibraryScene {
     let di = 0;
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
-    const decoColors = ["#b03a2e", "#d9732a", "#e0a23a", "#dccb9f", "#2f7a4f", "#2b5f8f", "#6b3f86", "#1f7a78", "#8a2f24", "#56606e"];
+    const decoColors = ["#5a2a17", "#7a3b1e", "#3d1f12", "#8c4a26", "#6b1f1a", "#2a3346", "#4a3a22", "#9a6a35", "#2f4a33", "#a0522d"];
     for (const row of DECO_ROWS) {
       let cx = -CASE_W / 2 + 0.14;
       while (cx < CASE_W / 2 - 0.32 && di < deco.count) {
@@ -1123,9 +1646,12 @@ export class LibraryScene {
       }),
     );
     sign.material.emissiveMap = sign.material.map;
-    sign.position.set(0, CASE_H + 0.55, CASE_D / 2 + 0.06);
+    // the plaque hangs on the gallery rail above the bay, where it can be read from across the hall
+    const plaqueZ = GAL_D + 0.02 - (CASE_D / 2 + 0.02);
+    const plaqueY = GAL_Y + GAL_FLOOR + RAIL_H / 2 + 0.02;
+    sign.position.set(0, plaqueY, plaqueZ + 0.035);
     const signBack = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.7, 0.05), woodDark);
-    signBack.position.set(0, CASE_H + 0.55, CASE_D / 2 + 0.03);
+    signBack.position.set(0, plaqueY, plaqueZ);
     group.add(signBack, sign);
 
     // evergreen garland with tiny lights along the cornice
@@ -1156,10 +1682,10 @@ export class LibraryScene {
 
     // invisible volume used for picking the whole case from afar
     const hit = new THREE.Mesh(
-      new THREE.BoxGeometry(CASE_W, CASE_H + 1, CASE_D + 0.3),
+      new THREE.BoxGeometry(CASE_W, GAL_Y + GAL_FLOOR + RAIL_H, plaqueZ + CASE_D / 2 + 0.06),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
-    hit.position.set(0, (CASE_H + 1) / 2, 0.1);
+    hit.position.set(0, (GAL_Y + GAL_FLOOR + RAIL_H) / 2, (plaqueZ + 0.06 - CASE_D / 2) / 2);
     hit.userData.caseIndex = index;
     group.add(hit);
 
@@ -1244,16 +1770,53 @@ export class LibraryScene {
     return new THREE.Mesh(geo, [cover, cover.clone(), edge, edge, spine, edge]);
   }
 
-  setShelves(views: ShelfView[]) {
+  /**
+   * Puts the bookcases in the room. When there are more than before, the room
+   * grows to fit them; the promise resolves once it has finished growing.
+   */
+  setShelves(views: ShelfView[]): Promise<void> {
+    const first = this.cases.length === 0;
+    const fresh: CaseRecord[] = [];
     views.forEach((view, index) => {
       const existing = this.cases[index];
       if (!existing) {
-        this.cases[index] = this.buildCase(view, index);
+        const rec = this.buildCase(view, index);
+        this.cases[index] = rec;
+        if (!first) fresh.push(rec);
       } else if (existing.signature !== JSON.stringify(view)) {
         this.fillBooks(existing, view);
       }
     });
     this.shadowsDirty = true;
+    const n = Math.max(STARTER_CASES, views.length);
+    if (this.layout && this.layout.n === n) return Promise.resolve();
+    if (first || !this.layout) return this.applyLayout(computeLayout(n), false);
+
+    for (const rec of fresh) {
+      rec.group.scale.setScalar(0.0001);
+      rec.group.visible = false;
+    }
+    const resume = this.mode === "busy" ? "hall" : this.mode;
+    this.growing = true;
+    this.mode = "busy";
+    this.setHoveredCase(null);
+    this.setHoveredBook(null);
+    this.cb.onHover(null);
+    return this.applyLayout(computeLayout(n), true, (k) => {
+      const kk = THREE.MathUtils.clamp((k - 0.62) / 0.38, 0, 1);
+      const s = Math.max(0.0001, easeOutBack(kk));
+      for (const rec of fresh) {
+        rec.group.visible = kk > 0;
+        rec.group.scale.set(1, s, 1).multiplyScalar(Math.min(1, 0.4 + kk));
+      }
+    }).then(() => {
+      for (const rec of fresh) {
+        rec.group.visible = true;
+        rec.group.scale.setScalar(1);
+      }
+      this.growing = false;
+      this.mode = resume;
+    });
   }
 
   /* ---------------------------------------------------------------- */
@@ -1267,7 +1830,6 @@ export class LibraryScene {
     });
   }
 
-
   /* ---------------------------------------------------------------- */
   /* Camera                                                             */
   /* ---------------------------------------------------------------- */
@@ -1276,6 +1838,14 @@ export class LibraryScene {
    * The overview: the camera orbits the cutaway room and stands back just far
    * enough for the whole model to fit the screen, leaving room for the UI below.
    */
+  private hallBounds() {
+    const ZF = ZB + this.dims.D;
+    const pts: THREE.Vector3[] = [];
+    for (const x of [-HW - WALL_T, HW + WALL_T])
+      for (const y of [-SLAB_D, WALL_H]) for (const z of [ZB - WALL_T, ZF]) pts.push(new THREE.Vector3(x, y, z));
+    return pts;
+  }
+
   private updateHallPose() {
     const cam = this.fitCam;
     cam.fov = HALL_FOV;
@@ -1286,7 +1856,8 @@ export class LibraryScene {
       Math.sin(this.el),
       Math.cos(this.az) * Math.cos(this.el),
     );
-    const target = HALL_TARGET.clone();
+    const target = new THREE.Vector3(0, 2.2, ZB + this.dims.D / 2);
+    const bounds = this.hallBounds();
     const v = new THREE.Vector3();
     const measure = (d: number) => {
       cam.position.copy(target).addScaledVector(dir, d);
@@ -1297,7 +1868,7 @@ export class LibraryScene {
       let minY = Infinity;
       let maxY = -Infinity;
       let behind = false;
-      for (const p of HALL_BOUNDS) {
+      for (const p of bounds) {
         v.copy(p).project(cam);
         if (v.z > 1 || v.z < -1) behind = true;
         minX = Math.min(minX, v.x);
@@ -1350,7 +1921,7 @@ export class LibraryScene {
     const needH = 6.5;
     const needW = CASE_W + 0.6;
     const dist = Math.min(8.4, Math.max(needH / (2 * half), needW / (2 * half * aspect)));
-    const look = rec.front.clone().setY(3.1);
+    const look = rec.front.clone().setY(3.25);
     const pos = rec.front.clone().addScaledVector(rec.normal, dist).setY(2.9);
     return { pos, look, fov };
   }
@@ -1395,7 +1966,8 @@ export class LibraryScene {
   async openBook(shelfId: string, slot: number) {
     const rec = this.cases.find((c) => c.id === shelfId);
     const mesh = rec?.books.find((b) => (b.userData as BookData).slot === slot);
-    if (!rec || !mesh) return;
+    const desk = this.placed.get("desk");
+    if (!rec || !mesh || !desk) return;
     this.mode = "busy";
     this.setHoveredBook(null);
     this.openBookMesh = mesh;
@@ -1403,7 +1975,7 @@ export class LibraryScene {
     const p0 = mesh.position.clone();
     const q0 = mesh.quaternion.clone();
     const pulled = p0.clone().addScaledVector(rec.normal, 0.5);
-    const deskPos = new THREE.Vector3(DESK.x, DESK_H + 0.045 + 0.1, DESK.z + 0.05);
+    const deskPos = new THREE.Vector3(desk.x, DESK_H + 0.045 + 0.1, desk.z + 0.05);
     const qFlat = new THREE.Quaternion().setFromRotationMatrix(
       new THREE.Matrix4().makeBasis(
         new THREE.Vector3(0, 1, 0),
@@ -1411,7 +1983,12 @@ export class LibraryScene {
         new THREE.Vector3(-1, 0, 0),
       ),
     );
-    const cam = this.moveCamera(new THREE.Vector3(DESK.x, 2.2, DESK.z + 1.75), new THREE.Vector3(DESK.x, DESK_H, DESK.z - 0.05), 50, 1900);
+    const cam = this.moveCamera(
+      new THREE.Vector3(desk.x, 2.2, desk.z + 1.75),
+      new THREE.Vector3(desk.x, DESK_H, desk.z - 0.05),
+      50,
+      1900,
+    );
     await this.tween(380, (k) => {
       mesh.position.lerpVectors(p0, pulled, k);
     });
@@ -1533,7 +2110,6 @@ export class LibraryScene {
     return null;
   }
 
-
   private onPointerDown = (e: PointerEvent) => {
     this.down = { x: e.clientX, y: e.clientY, az: this.az, el: this.el, moved: false };
     this.renderer.domElement.setPointerCapture?.(e.pointerId);
@@ -1548,7 +2124,7 @@ export class LibraryScene {
       if (Math.abs(dx) + Math.abs(dy) > 5) this.down.moved = true;
       if (this.down.moved && this.mode === "hall") {
         // turn the model: drag sideways to orbit, up/down to tilt
-        this.az = THREE.MathUtils.clamp(this.down.az - dx * 0.0035, -0.25, 1.25);
+        this.az = THREE.MathUtils.clamp(this.down.az - dx * 0.0035, -0.8, 0.8);
         this.el = THREE.MathUtils.clamp(this.down.el + dy * 0.003, 0.16, 1.1);
         this.updateHallPose();
         this.camPos.copy(this.hallPos);
@@ -1579,7 +2155,9 @@ export class LibraryScene {
       this.setHoveredCase(hit.rec);
       const named = hit.rec.view.slots.filter((s) => s.title).length;
       this.cb.onHover({
-        label: `${hit.rec.view.title} · ${named} of ${hit.rec.view.slots.length} books named`,
+        label: hit.rec.view.title
+          ? `${hit.rec.view.title} · ${named} of ${hit.rec.view.slots.length} books named`
+          : "Unnamed bookcase · click to give it a subject",
         x: e.clientX,
         y: e.clientY,
       });
@@ -1671,7 +2249,7 @@ export class LibraryScene {
 
   private applyCamera() {
     this.camera.position.copy(this.camPos);
-    if (this.mode === "hall" && !this.down?.moved) {
+    if ((this.mode === "hall" || this.growing) && !this.down?.moved) {
       // the model turns ever so slightly on its own, like a display piece
       const a = Math.sin(this.elapsed * 0.12) * 0.035;
       const off = this.camera.position.clone().sub(this.camLook);
@@ -1691,6 +2269,9 @@ export class LibraryScene {
     this.raf = requestAnimationFrame(this.loop);
     const now = performance.now();
     const dt = this.last ? Math.min((now - this.last) / 1000, 0.05) : 0.016;
+    // while a book is open the room is only a dim backdrop: redraw it a few times a second
+    if (this.mode === "reading" && !this.tweens.length && now - this.lastDraw < 160) return;
+    this.lastDraw = now;
     this.last = now;
     this.elapsed += dt;
     const t = this.elapsed;
@@ -1729,7 +2310,16 @@ export class LibraryScene {
       }
       p.needsUpdate = true;
     }
-    if (this.dust) this.dust.rotation.y = Math.sin(t * 0.03) * 0.02;
+    if (this.dust) this.dust.position.y = 0.6 + Math.sin(t * 0.2) * 0.05;
+    if (this.fireLight) {
+      const f = 0.82 + 0.1 * Math.sin(t * 9.1) + 0.06 * Math.sin(t * 23.7 + 1.3) + 0.04 * Math.sin(t * 41.3);
+      this.fireLight.intensity = (this.fireLight.userData.base as number) * f;
+      this.flames.forEach((m, i) => {
+        const s = 0.85 + 0.22 * Math.sin(t * (7 + i * 1.7) + i * 2.1) + 0.08 * Math.sin(t * 19 + i);
+        m.scale.set(1, s, 1);
+        m.position.y = (m.userData.baseY as number) + (s - 1) * 0.2;
+      });
+    }
     if (this.treeLights && Math.floor(t * 6) !== Math.floor((t - dt) * 6)) {
       const c = new THREE.Color();
       for (let i = 0; i < this.treeLightBase.length; i++) {

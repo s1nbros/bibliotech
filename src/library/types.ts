@@ -8,7 +8,10 @@ export type SlidePage = {
   blob?: Blob;
   number?: number;
 };
-export type Page = TextPage | ImagePage | SlidePage;
+/** Landscape material (slides, landscape PDF pages) laid out like a printed handout: up to two per page, with notes. */
+export type HandoutItem = { blob: Blob; label?: string; notes?: string; aspect?: number };
+export type HandoutPage = { id: string; kind: "handout"; items: HandoutItem[] };
+export type Page = TextPage | ImagePage | SlidePage | HandoutPage;
 
 export type Book = {
   id: string;

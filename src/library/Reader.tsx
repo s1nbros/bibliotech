@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import type { Book, Page } from "./types";
 import { ACCEPT, PAGE_H, PAGE_W, importFile, sanitizeHtml } from "./importers";
 import { uid } from "./db";
@@ -30,12 +30,14 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   const [single, setSingle] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const downOutside = useRef(false);
   const bookRef = useRef(book);
   bookRef.current = book;
   const urls = useRef(new Map<string, string>());
   const saveTimer = useRef<number | undefined>(undefined);
 
-  // Fit the open book to the window.
+  // Fit the open book into the space between the header and the toolbar.
+  const stageRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const fit = () => {
       const vw = window.innerWidth;
@@ -44,11 +46,19 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
       setSingle(narrow);
       const w = (narrow ? PAGE_W : PAGE_W * 2) + 40;
       const h = PAGE_H + 40;
-      setScale(Math.min((vw * 0.96) / w, (vh - (narrow ? 150 : 140)) / h, 1.2));
+      const box = stageRef.current?.getBoundingClientRect();
+      const availW = box?.width || vw;
+      const availH = box?.height || vh - 150;
+      setScale(Math.max(0.2, Math.min((availW * 0.96) / w, (availH - 16) / h, 1.2)));
     };
     fit();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    if (stageRef.current) ro?.observe(stageRef.current);
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", fit);
+    };
   }, []);
 
   useEffect(
@@ -59,12 +69,12 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     [],
   );
 
-  const urlFor = useCallback((p: Page) => {
-    if (p.kind === "text" || !p.blob) return "";
-    let u = urls.current.get(p.id);
+  const urlFor = useCallback((key: string, blob?: Blob) => {
+    if (!blob) return "";
+    let u = urls.current.get(key);
     if (!u) {
-      u = URL.createObjectURL(p.blob);
-      urls.current.set(p.id, u);
+      u = URL.createObjectURL(blob);
+      urls.current.set(key, u);
     }
     return u;
   }, []);
@@ -238,12 +248,29 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   })();
 
   const coverStyle = { ["--book-color" as string]: book.color };
+
+  // A click on the room around the book (not a drag that started on a page) puts the book back.
+  const isOutside = (t: EventTarget | null) => t instanceof HTMLElement && t.dataset.outside !== undefined;
+  const onRootPointerDown = (e: PointerEvent) => {
+    downOutside.current = isOutside(e.target);
+  };
+  const onRootClick = (e: MouseEvent) => {
+    if (downOutside.current && isOutside(e.target) && !busy && !flip) onClose();
+    downOutside.current = false;
+  };
   const w = single ? PAGE_W : PAGE_W * 2;
 
   return (
-    <div className="bt-reader" role="dialog" aria-label={`Reading ${book.title}`}>
-      <header className="bt-reader-head">
-        <button className="bt-back" onClick={onClose}>
+    <div
+      className="bt-reader"
+      role="dialog"
+      aria-label={`Reading ${book.title}`}
+      data-outside=""
+      onPointerDown={onRootPointerDown}
+      onClick={onRootClick}
+    >
+      <header className="bt-reader-head" data-outside="">
+        <button className="bt-back" onClick={onClose} title="Or click anywhere outside the book">
           <span aria-hidden>←</span> Back to the shelf
         </button>
         <div className="bt-reader-title">
@@ -261,7 +288,9 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
       </header>
 
       <div
+        ref={stageRef}
         className={`bt-book-stage ${dragOver ? "is-drop" : ""}`}
+        data-outside=""
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -273,7 +302,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           void upload(e.dataTransfer.files);
         }}
       >
-        <div className="bt-book-scale" style={{ transform: `scale(${scale})` }}>
+        <div className="bt-book-scale" style={{ transform: `scale(${scale})` }} data-outside="">
           <div className={`bt-book ${single ? "is-single" : ""}`} style={{ ...coverStyle, width: w + 40, height: PAGE_H + 40 }}>
             <div className="bt-cover" />
             <div className="bt-pages" style={{ width: w, height: PAGE_H }}>
@@ -304,8 +333,8 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
         </div>
       </div>
 
-      <footer className="bt-reader-bar">
-        <div className="bt-pager">
+      <footer className="bt-reader-bar" data-outside="">
+        <div className="bt-pager" data-outside="">
           <button className="bt-turn" onClick={() => go("prev")} disabled={index === 0 || !!flip} aria-label="Previous page">
             ‹
           </button>
@@ -314,7 +343,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
             ›
           </button>
         </div>
-        <div className="bt-tools">
+        <div className="bt-tools" data-outside="">
           <button className={`bt-pen ${editing ? "is-on" : ""}`} onClick={() => setEditing((e) => !e)}>
             <span aria-hidden>✒</span> {editing ? "Done writing" : "Write"}
           </button>
@@ -349,7 +378,7 @@ function PageBody(props: {
   shelfTitle: string;
   editing: boolean;
   interactive: boolean;
-  urlFor: (p: Page) => string;
+  urlFor: (key: string, blob?: Blob) => string;
   onEdit: (id: string, html: string, now?: boolean) => void;
   onRemove: (id: string) => void;
   onAddPage: () => void;
@@ -411,9 +440,23 @@ function PageBody(props: {
   } else if (p.kind === "image") {
     body = (
       <figure className="bt-image-page">
-        <img src={urlFor(p)} alt={p.caption ?? `Page ${vp.number}`} draggable={false} />
+        <img src={urlFor(p.id, p.blob)} alt={p.caption ?? `Page ${vp.number}`} draggable={false} />
         {p.caption && <figcaption>{p.caption}</figcaption>}
       </figure>
+    );
+  } else if (p.kind === "handout") {
+    body = (
+      <div className={`bt-handout n-${p.items.length}`}>
+        {p.items.map((it, i) => (
+          <figure key={i} className="bt-handout-item">
+            <div className="bt-handout-frame">
+              <img src={urlFor(`${p.id}:${i}`, it.blob)} alt={it.label ?? ""} draggable={false} />
+            </div>
+            {it.label && <figcaption>{it.label}</figcaption>}
+            {it.notes && <p className="bt-handout-notes">{it.notes}</p>}
+          </figure>
+        ))}
+      </div>
     );
   } else {
     body = (
@@ -427,7 +470,7 @@ function PageBody(props: {
             ))}
           </ul>
         )}
-        {p.blob && <img src={urlFor(p)} alt="" draggable={false} />}
+        {p.blob && <img src={urlFor(p.id, p.blob)} alt="" draggable={false} />}
       </div>
     );
   }

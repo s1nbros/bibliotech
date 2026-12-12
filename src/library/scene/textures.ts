@@ -193,6 +193,16 @@ export function signTexture(title: string, count: number, highlighted: boolean):
   ctx.fillStyle = brass;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  if (!title) {
+    // an empty plaque waiting for its engraving
+    ctx.font = `italic 500 76px ${SERIF_DISPLAY}`;
+    ctx.fillStyle = highlighted ? "rgba(243,214,139,0.95)" : "rgba(243,214,139,0.6)";
+    ctx.fillText("Name this bookcase", W / 2, H / 2 - 12);
+    ctx.font = `500 34px ${SERIF_DISPLAY}`;
+    ctx.fillStyle = "rgba(243,214,139,0.5)";
+    ctx.fillText("click to engrave", W / 2, H - 58);
+    return toTexture(c);
+  }
   let size = 120;
   ctx.font = `700 ${size}px ${SERIF_DISPLAY}`;
   while (ctx.measureText(title).width > W - 140 && size > 50) {
@@ -368,10 +378,183 @@ export function bigRugTexture(): THREE.Texture {
 export function backdropTexture(): THREE.Texture {
   const { c, ctx } = canvas(512, 512);
   const g = ctx.createRadialGradient(256, 230, 20, 256, 256, 380);
-  g.addColorStop(0, "#2c3354");
-  g.addColorStop(0.55, "#171b30");
-  g.addColorStop(1, "#08090f");
+  g.addColorStop(0, "#3a2a1e");
+  g.addColorStop(0.55, "#1c130d");
+  g.addColorStop(1, "#080504");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 512, 512);
   return toTexture(c);
+}
+
+/** Oval braided rug for the fireside. */
+export function ovalRugTexture(): THREE.Texture {
+  const S = 512;
+  const { c, ctx } = canvas(S, S);
+  const rings = ["#6e2a1c", "#c7863a", "#3f5a3a", "#a8452c", "#e2c58e", "#5a2416", "#8f6a2e", "#2f4630", "#b5542f", "#d9b47a"];
+  for (let i = 0; i < rings.length; i++) {
+    const r = (S / 2) * (1 - i / rings.length) - 2;
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, Math.max(4, r), 0, Math.PI * 2);
+    ctx.fillStyle = rings[i];
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.25)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  // braid texture: little diagonal ticks round each ring
+  ctx.strokeStyle = "rgba(255,235,200,0.12)";
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 1600; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * (S / 2 - 6);
+    const x = S / 2 + Math.cos(a) * r;
+    const y = S / 2 + Math.sin(a) * r;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a + 0.8) * 6, y + Math.sin(a + 0.8) * 6);
+    ctx.stroke();
+  }
+  const t = toTexture(c);
+  return t;
+}
+
+/** Old red brick for the fireplace surround. */
+export function brickTexture(): THREE.Texture {
+  const W = 512;
+  const H = 512;
+  const { c, ctx } = canvas(W, H);
+  ctx.fillStyle = "#d8c8ae";
+  ctx.fillRect(0, 0, W, H);
+  const bw = 64;
+  const bh = 28;
+  for (let row = 0; row * bh < H; row++) {
+    const off = row % 2 ? bw / 2 : 0;
+    for (let x = -bw; x < W + bw; x += bw) {
+      const shade = 0.75 + Math.random() * 0.35;
+      const r = Math.round(150 * shade);
+      const g = Math.round(68 * shade);
+      const b = Math.round(48 * shade);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(x + off + 2, row * bh + 2, bw - 4, bh - 4);
+    }
+  }
+  const t = toTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** A small oil painting of a snowy landscape, for over the mantel. */
+export function paintingTexture(): THREE.Texture {
+  const W = 512;
+  const H = 360;
+  const { c, ctx } = canvas(W, H);
+  const sky = ctx.createLinearGradient(0, 0, 0, H * 0.6);
+  sky.addColorStop(0, "#2b3a5c");
+  sky.addColorStop(1, "#c9a27a");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#f1e6cf";
+  ctx.beginPath();
+  ctx.arc(W * 0.72, H * 0.28, 26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#4a5a72";
+  ctx.beginPath();
+  ctx.moveTo(0, H * 0.62);
+  ctx.lineTo(W * 0.25, H * 0.38);
+  ctx.lineTo(W * 0.45, H * 0.58);
+  ctx.lineTo(W * 0.68, H * 0.34);
+  ctx.lineTo(W, H * 0.6);
+  ctx.lineTo(W, H);
+  ctx.lineTo(0, H);
+  ctx.fill();
+  ctx.fillStyle = "#e9eef5";
+  ctx.fillRect(0, H * 0.66, W, H);
+  ctx.fillStyle = "#1f3a2a";
+  for (let i = 0; i < 9; i++) {
+    const x = 30 + i * 55 + (i % 2) * 12;
+    const h = 60 + (i % 3) * 22;
+    ctx.beginPath();
+    ctx.moveTo(x, H * 0.7 - h);
+    ctx.lineTo(x - 18, H * 0.72);
+    ctx.lineTo(x + 18, H * 0.72);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#ffcf7a";
+  ctx.fillRect(W * 0.52, H * 0.6, 14, 10);
+  // varnish and brush grain
+  for (let i = 0; i < 3000; i++) {
+    ctx.fillStyle = `rgba(${Math.random() > 0.5 ? "255,240,210" : "40,25,10"},${Math.random() * 0.05})`;
+    ctx.fillRect(Math.random() * W, Math.random() * H, 3, 1);
+  }
+  return toTexture(c);
+}
+
+/** The gilt band of lettering running along the top of the walls. */
+export function friezeTexture(): THREE.Texture {
+  const W = 1024;
+  const H = 96;
+  const { c, ctx } = canvas(W, H);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#3a2111");
+  g.addColorStop(0.5, "#4a2a15");
+  g.addColorStop(1, "#2c180c");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  const gold = ctx.createLinearGradient(0, 0, 0, H);
+  gold.addColorStop(0, "#f3d68b");
+  gold.addColorStop(0.5, "#c9a05a");
+  gold.addColorStop(1, "#8a6a2e");
+  ctx.fillStyle = gold;
+  ctx.fillRect(0, 6, W, 4);
+  ctx.fillRect(0, H - 10, W, 4);
+  ctx.font = `600 44px ${SERIF_DISPLAY}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("· STUDIUM · SAPIENTIA · LIBRI · LUX · MEMORIA ·", W / 2, H / 2 + 2);
+  const t = toTexture(c);
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Leaded lights for the great window: diamond panes, warm glass, colour in the head. */
+export function leadedGlassTexture(): THREE.Texture {
+  const W = 512;
+  const H = 1024;
+  const { c, ctx } = canvas(W, H);
+  ctx.clearRect(0, 0, W, H);
+  // faint warm tint over most of the glass, so the view shows through
+  ctx.fillStyle = "rgba(255,220,160,0.16)";
+  ctx.fillRect(0, 0, W, H);
+  // stained glass in the head of the window
+  const tints = ["rgba(190,40,40,0.55)", "rgba(40,80,170,0.55)", "rgba(230,170,40,0.55)", "rgba(40,120,70,0.5)"];
+  const step = 32;
+  for (let y = 0; y < H * 0.36; y += step) {
+    for (let x = 0; x < W; x += step) {
+      ctx.fillStyle = tints[(Math.floor(x / step) * 7 + Math.floor(y / step) * 3) % tints.length];
+      ctx.beginPath();
+      ctx.moveTo(x + step / 2, y);
+      ctx.lineTo(x + step, y + step / 2);
+      ctx.lineTo(x + step / 2, y + step);
+      ctx.lineTo(x, y + step / 2);
+      ctx.fill();
+    }
+  }
+  // the leading: a diamond lattice
+  ctx.strokeStyle = "rgba(40,30,22,0.85)";
+  ctx.lineWidth = 2.5;
+  const d = 40;
+  for (let k = -H; k < W + H; k += d) {
+    ctx.beginPath();
+    ctx.moveTo(k, 0);
+    ctx.lineTo(k + H * 0.7, H);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(k, 0);
+    ctx.lineTo(k - H * 0.7, H);
+    ctx.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.flipY = true;
+  return t;
 }

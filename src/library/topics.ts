@@ -1,16 +1,21 @@
-import type { Shelf } from "./types";
-
-/** The eight bookcases the library opens with. Users can rename any of them. */
-export const DEFAULT_SHELVES: Shelf[] = [
-  { id: "physics", title: "Physics", slotCount: 8, order: 0 },
-  { id: "mathematics", title: "Mathematics", slotCount: 8, order: 1 },
-  { id: "chemistry", title: "Chemistry", slotCount: 8, order: 2 },
-  { id: "biology", title: "Biology", slotCount: 8, order: 3 },
-  { id: "history", title: "History", slotCount: 8, order: 4 },
-  { id: "literature", title: "Literature", slotCount: 8, order: 5 },
-  { id: "geography", title: "Geography", slotCount: 8, order: 6 },
-  { id: "computer-science", title: "Computer Science", slotCount: 8, order: 7 },
+/** Bookcases the old version opened with; untouched copies are replaced by the new starter room. */
+export const LEGACY_SHELF_IDS = [
+  "physics",
+  "mathematics",
+  "chemistry",
+  "biology",
+  "history",
+  "literature",
+  "geography",
+  "computer-science",
 ];
+
+/** The library opens as a small room with three bookcases the visitor names. */
+export const STARTER_CASES = 3;
+/** The room keeps growing up to this many bookcases. */
+export const MAX_CASES = 16;
+export const SLOTS_PER_CASE = 8;
+
 
 /** Cover colours for the first eight books on every shelf, then repeating. */
 export const BOOK_COLORS = [
