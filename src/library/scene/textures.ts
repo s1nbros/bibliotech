@@ -307,3 +307,71 @@ export function solidTexture(color: string): THREE.Texture {
   ctx.fillRect(0, 0, 4, 4);
   return toTexture(c);
 }
+
+/** Large patterned rug for under the reading tables. */
+export function bigRugTexture(): THREE.Texture {
+  const W = 1024;
+  const H = 640;
+  const { c, ctx } = canvas(W, H);
+  ctx.fillStyle = "#a12f2c";
+  ctx.fillRect(0, 0, W, H);
+  // borders
+  ctx.fillStyle = "#e08a3c";
+  ctx.fillRect(0, 0, W, 26);
+  ctx.fillRect(0, H - 26, W, 26);
+  ctx.fillRect(0, 0, 26, H);
+  ctx.fillRect(W - 26, 0, 26, H);
+  ctx.fillStyle = "#6e1d1f";
+  ctx.fillRect(26, 26, W - 52, 44);
+  ctx.fillRect(26, H - 70, W - 52, 44);
+  ctx.fillRect(26, 26, 44, H - 52);
+  ctx.fillRect(W - 70, 26, 44, H - 52);
+  ctx.fillStyle = "#f2d9a0";
+  for (let x = 40; x < W - 40; x += 22) {
+    ctx.fillRect(x, 44, 8, 8);
+    ctx.fillRect(x, H - 52, 8, 8);
+  }
+  for (let y = 70; y < H - 70; y += 22) {
+    ctx.fillRect(44, y, 8, 8);
+    ctx.fillRect(W - 52, y, 8, 8);
+  }
+  // dotted field
+  const dots = ["#f2b84b", "#f2d9a0", "#3a6f8f", "#e08a3c"];
+  let i = 0;
+  for (let y = 100; y < H - 90; y += 26) {
+    for (let x = 100 + ((y / 26) % 2) * 13; x < W - 90; x += 26) {
+      ctx.fillStyle = dots[i++ % dots.length];
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+    }
+  }
+  // central medallion
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(1.6, 1);
+  ctx.rotate(Math.PI / 4);
+  ctx.fillStyle = "#6e1d1f";
+  ctx.fillRect(-110, -110, 220, 220);
+  ctx.strokeStyle = "#e08a3c";
+  ctx.lineWidth = 10;
+  ctx.strokeRect(-92, -92, 184, 184);
+  ctx.fillStyle = "#f2b84b";
+  ctx.fillRect(-34, -34, 68, 68);
+  ctx.restore();
+  for (let n = 0; n < 9000; n++) {
+    ctx.fillStyle = `rgba(0,0,0,${Math.random() * 0.1})`;
+    ctx.fillRect(Math.random() * W, Math.random() * H, 1, 2);
+  }
+  return toTexture(c);
+}
+
+/** Dark blue backdrop the cutaway room floats in. */
+export function backdropTexture(): THREE.Texture {
+  const { c, ctx } = canvas(512, 512);
+  const g = ctx.createRadialGradient(256, 230, 20, 256, 256, 380);
+  g.addColorStop(0, "#2c3354");
+  g.addColorStop(0.55, "#171b30");
+  g.addColorStop(1, "#08090f");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 512);
+  return toTexture(c);
+}

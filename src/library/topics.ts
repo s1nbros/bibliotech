@@ -12,17 +12,17 @@ export const DEFAULT_SHELVES: Shelf[] = [
   { id: "computer-science", title: "Computer Science", slotCount: 8, order: 7 },
 ];
 
-/** Leather colours for the first eight books on every shelf, then repeating. */
+/** Cover colours for the first eight books on every shelf, then repeating. */
 export const BOOK_COLORS = [
-  "#7a1f1f", // oxblood
-  "#1f4d34", // forest
-  "#1e3557", // navy
-  "#a8741a", // ochre
-  "#4e2a4f", // plum
-  "#1d5a5a", // teal
-  "#6b3b1f", // chestnut
-  "#3d4650", // slate
-];
+  "#b03a2e", // red
+  "#2f7a4f", // green
+  "#2b5f8f", // blue
+  "#c8641f", // orange
+  "#6b3f86", // plum
+  "#1f7a78", // teal
+  "#b8861b", // mustard
+  "#8a2f24", // brick
+]
 
 export const colorForSlot = (slot: number) => BOOK_COLORS[slot % BOOK_COLORS.length];
 

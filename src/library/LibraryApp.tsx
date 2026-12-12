@@ -279,7 +279,7 @@ export default function LibraryApp() {
       {mode.name === "hall" && ready && (
         <nav className="bt-directory" aria-label="Bookcases">
           <p className="bt-dir-hint">
-            <span className="bt-desk-only">Drag to look around · scroll to walk · </span>pick a bookcase
+            <span className="bt-desk-only">Drag to turn the room · scroll to zoom · </span>pick a bookcase
           </p>
           <ul>
             {views.map((v) => (
@@ -292,11 +292,11 @@ export default function LibraryApp() {
             ))}
           </ul>
           <div className="bt-walk">
-            <button onClick={() => sceneRef.current?.walk(3)} aria-label="Walk forward">
-              ▲
+            <button onClick={() => sceneRef.current?.walk(1)} aria-label="Zoom in">
+              +
             </button>
-            <button onClick={() => sceneRef.current?.walk(-3)} aria-label="Walk back">
-              ▼
+            <button onClick={() => sceneRef.current?.walk(-1)} aria-label="Zoom out">
+              −
             </button>
           </div>
         </nav>
