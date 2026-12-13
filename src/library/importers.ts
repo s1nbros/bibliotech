@@ -104,7 +104,8 @@ function measurer() {
   const m = document.createElement("div");
   m.className = "bt-page-content bt-measure";
   m.style.cssText = `position:fixed;left:-10000px;top:0;width:${CONTENT_W}px;height:${CONTENT_H}px;overflow:hidden;visibility:hidden;`;
-  document.body.appendChild(m);
+  // inside the app, so the book's own typefaces and sizes apply while measuring
+  (document.querySelector(".bt-root") ?? document.body).appendChild(m);
   return m;
 }
 

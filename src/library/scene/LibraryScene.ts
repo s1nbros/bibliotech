@@ -79,12 +79,12 @@ const WALL_LIGHTS = 4;
 
 const PAINT = {
   wall: "#5b3219",
-  panel: "#6d3d1f",
+  panel: "#7a4626",
   trim: "#b57a45",
   slabSide: "#2e1d14",
-  case: "#6a3a1c",
+  case: "#7a4422",
   caseDark: "#3f2111",
-  gallery: "#8a5230",
+  gallery: "#9a5e34",
   frame: "#3a2414",
 };
 
@@ -276,8 +276,8 @@ export class LibraryScene {
   private mode: "hall" | "shelf" | "reading" | "busy" = "hall";
   private focusedCase: CaseRecord | null = null;
   /** Orbit of the overview camera around the room. */
-  private az = -0.32;
-  private el = 0.5;
+  private az = -0.12;
+  private el = 0.62;
   private zoom = 1;
   private hallPos = new THREE.Vector3(30, 25, 40);
   private hallLook = new THREE.Vector3(0, 1.4, 0);
@@ -311,6 +311,7 @@ export class LibraryScene {
   private treeLights!: THREE.InstancedMesh;
   private treeLightBase: THREE.Color[] = [];
   private openBookMesh: THREE.Mesh | null = null;
+  private beamMat: THREE.ShaderMaterial | null = null;
 
   private woodTex: THREE.Texture | null = null;
   private leatherTex: THREE.Texture | null = null;
@@ -326,7 +327,7 @@ export class LibraryScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 1.75));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.3;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -349,8 +350,8 @@ export class LibraryScene {
 
     // tall phone screens start with a more end-on view, so the long room fills more of the width
     if (window.innerWidth / Math.max(1, window.innerHeight) < 0.9) {
-      this.az = -0.1;
-      this.el = 0.62;
+      this.az = -0.05;
+      this.el = 0.7;
     }
     this.resize();
     this.camPos.copy(this.hallPos);
@@ -398,7 +399,7 @@ export class LibraryScene {
     this.buildLights();
     const frieze = friezeTexture();
     this.shellMats = {
-      floor: this.woodMaterial("#b9784a", [0.3, 0.3], 0.32),
+      floor: this.woodMaterial("#d39a62", [0.3, 0.3], 0.32),
       side: this.paint(PAINT.slabSide, 0.9),
       step: this.paint("#1c120c", 0.95),
       wall: [this.woodMaterial(PAINT.wall, [0.25, 0.25], 0.6), this.paint(PAINT.trim, 0.6)],
@@ -431,8 +432,8 @@ export class LibraryScene {
 
   private buildLights() {
     // golden fill, as if the whole hall were full of late sun bouncing off old oak
-    this.scene.add(new THREE.AmbientLight("#ffd2a0", 0.42));
-    this.scene.add(new THREE.HemisphereLight("#ffe2b8", "#5a3012", 0.75));
+    this.scene.add(new THREE.AmbientLight("#ffd2a0", 0.6));
+    this.scene.add(new THREE.HemisphereLight("#ffe6c0", "#7a4a22", 1.05));
 
     // the low sun, slanting in through the great window and over the walls
     const key = new THREE.DirectionalLight("#ffbf73", 3.4);
@@ -445,7 +446,7 @@ export class LibraryScene {
     this.scene.add(key, key.target);
 
     // a soft warm light from the open end, so the arcades are not lost in shadow
-    const fill = new THREE.DirectionalLight("#ffcf9a", 0.55);
+    const fill = new THREE.DirectionalLight("#ffcf9a", 0.8);
     fill.position.set(6, 14, 40);
     this.scene.add(fill);
 
@@ -458,7 +459,7 @@ export class LibraryScene {
     }
     for (let i = 0; i < WALL_LIGHTS; i++) {
       const l = new THREE.PointLight("#ffbd70", 0, 9, 1.4);
-      l.userData.base = 7;
+      l.userData.base = 10;
       this.scene.add(l);
       this.pieces.set(`wl:${i}`, l);
     }
@@ -1049,6 +1050,7 @@ export class LibraryScene {
       side: THREE.DoubleSide,
     });
     const beam = new THREE.Mesh(geo, mat);
+    this.beamMat = mat;
     beam.userData.noShadow = true;
     beam.frustumCulled = false;
     return beam;
@@ -1921,8 +1923,8 @@ export class LibraryScene {
     const needH = 6.5;
     const needW = CASE_W + 0.6;
     const dist = Math.min(8.4, Math.max(needH / (2 * half), needW / (2 * half * aspect)));
-    const look = rec.front.clone().setY(3.25);
-    const pos = rec.front.clone().addScaledVector(rec.normal, dist).setY(2.9);
+    const look = rec.front.clone().setY(3.45);
+    const pos = rec.front.clone().addScaledVector(rec.normal, dist).setY(3.1);
     return { pos, look, fov };
   }
 
@@ -2311,6 +2313,11 @@ export class LibraryScene {
       p.needsUpdate = true;
     }
     if (this.dust) this.dust.position.y = 0.6 + Math.sin(t * 0.2) * 0.05;
+    if (this.beamMat) {
+      const u = this.beamMat.uniforms.uStrength;
+      const want = this.mode === "hall" || this.growing ? 0.085 : 0.025;
+      u.value += (want - u.value) * Math.min(1, dt * 3);
+    }
     if (this.fireLight) {
       const f = 0.82 + 0.1 * Math.sin(t * 9.1) + 0.06 * Math.sin(t * 23.7 + 1.3) + 0.04 * Math.sin(t * 41.3);
       this.fireLight.intensity = (this.fireLight.userData.base as number) * f;

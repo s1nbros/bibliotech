@@ -629,6 +629,10 @@
   box-shadow: 0 0 0 3px var(--emerald-glow), 0 40px 90px rgba(0, 0, 0, 0.7);
 }
 .bt-book-scale {
+  /* centred on the stage whatever its size, then scaled to fit */
+  position: absolute;
+  left: 50%;
+  top: 50%;
   transform-origin: center center;
 }
 .bt-book {

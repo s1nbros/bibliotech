@@ -302,7 +302,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           void upload(e.dataTransfer.files);
         }}
       >
-        <div className="bt-book-scale" style={{ transform: `scale(${scale})` }} data-outside="">
+        <div className="bt-book-scale" style={{ transform: `translate(-50%, -50%) scale(${scale})` }} data-outside="">
           <div className={`bt-book ${single ? "is-single" : ""}`} style={{ ...coverStyle, width: w + 40, height: PAGE_H + 40 }}>
             <div className="bt-cover" />
             <div className="bt-pages" style={{ width: w, height: PAGE_H }}>
