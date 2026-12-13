@@ -104,13 +104,34 @@ const EDGE = 0.12;
 function sideOf(i: number) {
   return { side: i % 2 === 0 ? ("right" as const) : ("wing" as const), k: Math.floor(i / 2) };
 }
-/** Bays along the right side: one per bookcase there, plus the open bay at the front with the reading desk. */
-function bayCount(n: number) {
-  return Math.ceil(Math.max(n, STARTER_CASES) / 2) + 1;
+/** A tall window after every RIGHT_RUN bookcases down the right arcade, and every WING_RUN along the wing. */
+const RIGHT_RUN = 3;
+const WING_RUN = 2;
+function rightCases(n: number) {
+  return Math.ceil(Math.max(n, STARTER_CASES) / 2);
 }
-/** Bays in the left wing: one per bookcase there. */
-function wingBays(n: number) {
+function wingCases(n: number) {
   return Math.floor(Math.max(n, STARTER_CASES) / 2);
+}
+/** The slot (bay-sized stretch of wall) the k-th bookcase of an arm stands in, counting windows. */
+function caseSlot(k: number, run: number) {
+  return k + Math.floor(k / run);
+}
+/** Window slots of an arm holding `cases` bookcases. */
+function windowSlots(cases: number, run: number) {
+  const out: number[] = [];
+  for (let m = 0; (m + 1) * run <= cases; m++) out.push((m + 1) * run + m);
+  return out;
+}
+/** Bays down the right side: bookcases and windows, plus the open bay at the front with the reading desk. */
+function bayCount(n: number) {
+  const r = rightCases(n);
+  return r + Math.floor(r / RIGHT_RUN) + 1;
+}
+/** Bays along the wing: bookcases and windows. */
+function wingBays(n: number) {
+  const w = wingCases(n);
+  return w + Math.floor(w / WING_RUN);
 }
 function hallDepth(bays: number) {
   return BACK_ZONE + bays * BAY + FRONT_MARGIN;
@@ -138,7 +159,8 @@ const place = (x: number, z: number, rotY = 0, extra: Partial<Place> = {}): Plac
 
 /** D: depth of the main hall; L: length of the left wing; WD: its depth (both 0 until it is built). */
 type Dims = { D: number; L: number; WD: number };
-type Layout = Dims & { n: number; places: Map<string, Place> };
+/** winR: z of each window down the right wall; winW: x of each window along the wing's back wall. */
+type Layout = Dims & { n: number; places: Map<string, Place>; winR: number[]; winW: number[] };
 
 function dimsFor(n: number): Dims {
   const w = wingBays(n);
@@ -153,10 +175,19 @@ function computeLayout(n: number): Layout {
   const ZF = ZB + dims.D;
   const places = new Map<string, Place>();
   const right = -Math.PI / 2;
+  const winRSlots = windowSlots(rightCases(n), RIGHT_RUN);
+  const winWSlots = windowSlots(wingCases(n), WING_RUN);
 
   places.set("back", place(0, ZB));
-  for (let k = 0; k < bays; k++) places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
-  for (let k = 0; k < wing; k++) places.set(`bay:W:${k}`, place(wingX(k), ZB, 0));
+  // every slot along an arm is an arcade bay, except the windows
+  for (let k = 0; k < bays; k++) {
+    if (!winRSlots.includes(k)) places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
+  }
+  for (let k = 0; k < wing; k++) {
+    if (!winWSlots.includes(k)) places.set(`bay:W:${k}`, place(wingX(k), ZB, 0));
+  }
+  winRSlots.forEach((k, m) => places.set(`win:R:${m}`, place(HW, bayZ(k), right)));
+  winWSlots.forEach((k, m) => places.set(`win:W:${m}`, place(wingX(k), ZB, 0)));
   places.set("newel:R", place(HW - GAL_D + 0.1, ZF - FRONT_MARGIN));
   // the wing's gallery ends where the wing opens into the hall
   if (wing) places.set("newel:W", place(-HW, ZB + GAL_D - 0.1));
@@ -198,7 +229,7 @@ function computeLayout(n: number): Layout {
     const x = -HW - (dims.L - WING_END) * ((i + 0.5) / wingLights);
     places.set(`wl:${rightLights + i}`, place(x, ZB + 0.9, 0, { y: GAL_Y + 1.9 }));
   }
-  return { n, ...dims, places };
+  return { n, ...dims, places, winR: winRSlots.map(bayZ), winW: winWSlots.map(wingX) };
 }
 
 export type SceneCallbacks = {
@@ -338,6 +369,7 @@ export class LibraryScene {
   private bayTemplate: THREE.Group | null = null;
   private railMats: { oak: THREE.Material; dark: THREE.Material } | null = null;
   private railBaluster: THREE.BufferGeometry | null = null;
+  private shadowOnly: THREE.Material | null = null;
   private winterView: THREE.Texture | null = null;
 
   private focusLight!: THREE.PointLight;
@@ -546,44 +578,39 @@ export class LibraryScene {
     const xL = -HW - EDGE - 0.3;
     slab(xL, x1, z0, ZF);
     (m.floor as THREE.MeshStandardMaterial).map?.repeat.set((x1 - xL) * 0.3, len * 0.3);
-    if (hasWing) slab(XW - WALL_T, xL + 0.01, z0, ZW + EDGE + 0.3);
+    if (hasWing) slab(XW - 0.3, xL + 0.01, z0, ZW + EDGE + 0.3);
+    // windows that the walls have grown long enough to hold
+    const winR = (this.layout?.winR ?? []).filter((z) => z + WIN.w / 2 + 0.3 < ZF);
+    const winW = hasWing ? (this.layout?.winW ?? []).filter((x) => x - WIN.w / 2 - 0.3 > XW) : [];
 
     // the right wall, panelled oak, cut clean at the open end, with its frieze
-    const wallMats = [m.wall[0], m.wall[0], m.trim, m.trim, m.trim, m.wall[0]];
-    box(WALL_T, WALL_H, len, HW + WALL_T / 2, WALL_H / 2, (z0 + ZF) / 2, wallMats);
+    const right = this.holedWall(0, len, winR.map((z) => z - z0), [m.wall[0], m.trim]);
+    right.rotation.y = -Math.PI / 2;
+    right.position.set(HW + WALL_T, 0, z0);
     box(0.08, 0.55, len - WALL_T, HW - 0.04, WALL_H - 0.55, (ZB + ZF) / 2, m.frieze, false);
     box(0.3, 0.22, len - WALL_T, HW - 0.12, WALL_H - 0.16, (ZB + ZF) / 2, m.trim);
     box(0.22, 0.14, len - WALL_T, HW - 0.09, WALL_H - 0.92, (ZB + ZF) / 2, m.trim);
     const fmap = m.frieze.map;
     if (fmap) fmap.repeat.set(len / 6, 1);
 
-    // back wall with the opening for the great window
-    const x0 = -HW - WALL_T;
-    const s = new THREE.Shape();
-    s.moveTo(x0, 0);
-    s.lineTo(x1, 0);
-    s.lineTo(x1, WALL_H);
-    s.lineTo(x0, WALL_H);
-    s.lineTo(x0, 0);
-    s.holes.push(gothicPath(0, WIN.w, WIN.bottom, WIN.spring));
-    const back = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: WALL_T, bevelEnabled: false, curveSegments: 24 }), [m.wall[0], m.trim]);
-    back.position.set(0, 0, ZB - WALL_T);
-    back.castShadow = back.receiveShadow = true;
-    this.shell.add(back);
+    // the back wall, running on along the wing, with the great window and the wing's windows
+    const x0 = hasWing ? XW : -HW - WALL_T;
+    const back = this.holedWall(x0, x1, [0, ...winW], [m.wall[0], m.trim]);
+    back.position.z = ZB - WALL_T;
     // its frieze runs on along the wing
     const fx0 = hasWing ? XW : -HW;
     box(HW - fx0, 0.55, 0.08, (HW + fx0) / 2, WALL_H - 0.55, ZB + 0.04, m.frieze, false);
     box(HW - fx0, 0.22, 0.3, (HW + fx0) / 2, WALL_H - 0.16, ZB + 0.12, m.trim);
 
-    if (hasWing) {
-      // the wing's back wall, carrying on from the hall's, and its end wall
-      box(x0 - (XW - WALL_T), WALL_H, WALL_T, (x0 + XW - WALL_T) / 2, WALL_H / 2, ZB - WALL_T / 2, wallMats);
-      const el = ZW - z0;
-      box(WALL_T, WALL_H, el, XW - WALL_T / 2, WALL_H / 2, (z0 + ZW) / 2, wallMats);
-      box(0.08, 0.55, d.WD, XW + 0.04, WALL_H - 0.55, ZB + d.WD / 2, m.frieze, false);
-      box(0.3, 0.22, d.WD, XW + 0.12, WALL_H - 0.16, ZB + d.WD / 2, m.trim);
-      box(0.22, 0.14, d.WD, XW + 0.09, WALL_H - 0.92, ZB + d.WD / 2, m.trim);
-    }
+    // the open left end is open to view, but still keeps the low sun off the cut end of the back wall
+    // and out of the wing: an unseen wall, a little way out, that only casts shadow
+    this.shadowOnly ??= new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    const xe = hasWing ? XW : -HW - WALL_T;
+    const endD = (hasWing ? d.WD : 0.4) + WALL_T + 0.4;
+    const end = box(0.4, WALL_H + 1, endD, xe - 0.7, (WALL_H + 1) / 2, ZB - WALL_T - 0.4 + endD / 2, this.shadowOnly);
+    // the sun comes from behind, so the back wall's shadow carries on past its end too
+    const behind = box(4, WALL_H + 1, WALL_T, xe - 2.03, (WALL_H + 1) / 2, ZB - WALL_T / 2, this.shadowOnly);
+    end.receiveShadow = behind.receiveShadow = false;
 
     // the open sides: a balustrade like the galleries', down the hall's left and across the wing's front
     const xr = -HW - EDGE;
@@ -612,6 +639,25 @@ export class LibraryScene {
     sc.updateProjectionMatrix();
     this.key.target.updateMatrixWorld();
     this.shadowsDirty = true;
+  }
+
+  /**
+   * A stretch of wall in the shell, from a to b along its own x axis, full
+   * height and WALL_T thick (extruded along +z), with a pointed opening at
+   * each window centre.
+   */
+  private holedWall(a: number, b: number, windows: number[], mats: THREE.Material[]) {
+    const sh = new THREE.Shape();
+    sh.moveTo(a, 0);
+    sh.lineTo(b, 0);
+    sh.lineTo(b, WALL_H);
+    sh.lineTo(a, WALL_H);
+    sh.lineTo(a, 0);
+    for (const c of windows) sh.holes.push(gothicPath(c, WIN.w, WIN.bottom, WIN.spring));
+    const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: WALL_T, bevelEnabled: false, curveSegments: 24 }), mats);
+    mesh.castShadow = mesh.receiveShadow = true;
+    this.shell.add(mesh);
+    return mesh;
   }
 
   /**
@@ -660,6 +706,7 @@ export class LibraryScene {
     const kind = key.split(":")[0];
     let obj: THREE.Object3D | null = null;
     if (kind === "back") obj = this.makeBackWall();
+    else if (kind === "win") obj = this.makeWindowBay();
     else if (kind === "bay") {
       this.bayTemplate ??= this.makeBay();
       obj = this.bayTemplate.clone();
@@ -977,11 +1024,35 @@ export class LibraryScene {
    */
   private makeBackWall() {
     const g = new THREE.Group();
+    const w = WIN.w;
+
+    this.addWindow(g);
+
+    // tall bookcases either side of the window, up to the frieze
+    const side = HW - GAL_D - w / 2 - 0.55;
+    for (const s of [-1, 1]) {
+      const cx = s * (w / 2 + 0.35 + side / 2);
+      const holder = new THREE.Group();
+      holder.position.x = cx;
+      this.caseFrame(holder, side, WALL_H - 1.3, 0.5, 0, 0.27, 10, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
+      g.add(holder);
+    }
+
+    // the shaft of sunlight
+    g.add(this.makeSunbeam());
+    return g;
+  }
+
+  /**
+   * The great pointed window, set in a wall whose inside face is z = 0 (the
+   * wall itself, with its opening, belongs to the shell): tracery, leaded
+   * lights, a deep sill and a winter afternoon outside with snow falling.
+   */
+  private addWindow(g: THREE.Group) {
     const view = this.winterView ?? fallbackWinter();
     const stone = this.paint("#c9a272", 0.7);
     const w = WIN.w;
     const zM = -WALL_T * 0.5;
-
     // outside: the snowy view, lit by a bright low sun
     const tex = view.clone();
     tex.repeat.set(0.5, 0.8);
@@ -1075,19 +1146,29 @@ export class LibraryScene {
     );
     g.add(snow);
     this.snowfalls.push({ points: snow, top: WIN_APEX, bottom: WIN.bottom });
+  }
 
-    // tall bookcases either side of the window, up to the frieze
-    const side = HW - GAL_D - w / 2 - 0.55;
-    for (const s of [-1, 1]) {
-      const cx = s * (w / 2 + 0.35 + side / 2);
-      const holder = new THREE.Group();
-      holder.position.x = cx;
-      this.caseFrame(holder, side, WALL_H - 1.3, 0.5, 0, 0.27, 10, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
-      g.add(holder);
+  /** A bay along one of the arms given over to a window, with a cushioned seat beneath it. */
+  private makeWindowBay() {
+    const g = new THREE.Group();
+    this.addWindow(g);
+    const oak = this.woodMaterial(PAINT.gallery, [0.6, 0.6], 0.45);
+    const seatW = WIN.w - 0.2;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(seatW, 0.42, 0.62), oak);
+    seat.position.set(0, 0.21, 0.31);
+    const kick = new THREE.Mesh(new THREE.BoxGeometry(seatW - 0.1, 0.34, 0.02), this.paint(PAINT.caseDark, 0.8));
+    kick.position.set(0, 0.2, 0.63);
+    const cushion = new THREE.Mesh(new THREE.BoxGeometry(seatW - 0.12, 0.12, 0.56), this.paint("#7a2420", 0.9));
+    cushion.position.set(0, 0.48, 0.31);
+    g.add(seat, kick, cushion);
+    // a couple of plump pillows against the reveal
+    for (const sx of [-1, 1]) {
+      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.16), this.paint(sx < 0 ? "#2f4a33" : "#b8893e", 0.95));
+      pillow.position.set(sx * (seatW / 2 - 0.4), 0.72, 0.12);
+      pillow.rotation.set(-0.15, sx * 0.3, 0);
+      g.add(pillow);
     }
-
-    // the shaft of sunlight
-    g.add(this.makeSunbeam());
+    this.smallBooks(g, 0.3, 0.54, 0.3, 3, 5150);
     return g;
   }
 
@@ -1673,11 +1754,11 @@ export class LibraryScene {
   private caseTransform(index: number) {
     const { side, k } = sideOf(index);
     if (side === "wing") {
-      return { x: wingX(k), z: ZB + CASE_D / 2 + 0.02, rotY: 0, normal: new THREE.Vector3(0, 0, 1) };
+      return { x: wingX(caseSlot(k, WING_RUN)), z: ZB + CASE_D / 2 + 0.02, rotY: 0, normal: new THREE.Vector3(0, 0, 1) };
     }
     return {
       x: HW - CASE_D / 2 - 0.02,
-      z: bayZ(k),
+      z: bayZ(caseSlot(k, RIGHT_RUN)),
       rotY: -Math.PI / 2,
       normal: new THREE.Vector3(-1, 0, 0),
     };
