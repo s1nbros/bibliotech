@@ -1,7 +1,10 @@
-export type TextPage = { id: string; kind: "text"; html: string };
-export type ImagePage = { id: string; kind: "image"; blob: Blob; caption?: string };
+/** The uploaded file a page came from, so a whole upload can be removed at once. */
+export type PageSource = { id: string; name: string; at?: number };
+export type TextPage = { id: string; kind: "text"; html: string; source?: PageSource };
+export type ImagePage = { id: string; kind: "image"; blob: Blob; caption?: string; source?: PageSource };
 export type SlidePage = {
   id: string;
+  source?: PageSource;
   kind: "slide";
   title: string;
   bullets: string[];
@@ -10,7 +13,7 @@ export type SlidePage = {
 };
 /** Landscape material (slides, landscape PDF pages) laid out like a printed handout: up to two per page, with notes. */
 export type HandoutItem = { blob: Blob; label?: string; notes?: string; aspect?: number };
-export type HandoutPage = { id: string; kind: "handout"; items: HandoutItem[] };
+export type HandoutPage = { id: string; kind: "handout"; items: HandoutItem[]; source?: PageSource };
 export type Page = TextPage | ImagePage | SlidePage | HandoutPage;
 
 export type Book = {

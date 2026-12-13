@@ -20,6 +20,7 @@ import {
   signTexture,
   solidTexture,
   spineTexture,
+  setGildedSpines,
 } from "./textures";
 
 /* ------------------------------------------------------------------ */
@@ -318,6 +319,8 @@ function gothicRing(c: number, w: number, bottom: number, spring: number, t: num
   return outer;
 }
 
+export type RoomGifts = { cat: boolean; candles: boolean; gold: boolean; night: boolean };
+
 export class LibraryScene {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -371,6 +374,8 @@ export class LibraryScene {
   private shadowOnly: THREE.Material | null = null;
   private giltMat: THREE.Material | null = null;
   private winterView: THREE.Texture | null = null;
+  private gifts: RoomGifts = { cat: false, candles: false, gold: false, night: false };
+  private fills: { ambient: THREE.AmbientLight; hemi: THREE.HemisphereLight; fill: THREE.DirectionalLight } | null = null;
 
   private focusLight!: THREE.PointLight;
   private fireLight: THREE.PointLight | null = null;
@@ -502,8 +507,9 @@ export class LibraryScene {
 
   private buildLights() {
     // golden fill, as if the whole hall were full of late sun bouncing off old oak
-    this.scene.add(new THREE.AmbientLight("#ffd2a0", 0.3));
-    this.scene.add(new THREE.HemisphereLight("#ffe6c0", "#7a4a22", 0.5));
+    const ambient = new THREE.AmbientLight("#ffd2a0", 0.3);
+    const hemi = new THREE.HemisphereLight("#ffe6c0", "#7a4a22", 0.5);
+    this.scene.add(ambient, hemi);
 
     // the low sun, slanting in through the great window and over the walls
     const key = new THREE.DirectionalLight("#ffbf73", 2.2);
@@ -519,17 +525,18 @@ export class LibraryScene {
     const fill = new THREE.DirectionalLight("#ffcf9a", 0.3);
     fill.position.set(6, 14, 40);
     this.scene.add(fill);
+    this.fills = { ambient, hemi, fill };
 
     // a fixed pool of lamps the layout moves about: over the tables, along the galleries
     for (let i = 0; i < TABLE_LIGHTS; i++) {
       const l = new THREE.PointLight("#ffcf8a", 0, 7, 1.6);
-      l.userData.base = 2.2;
+      l.userData.base = l.userData.day = 2.2;
       this.scene.add(l);
       this.pieces.set(`tl:${i}`, l);
     }
     for (let i = 0; i < WALL_LIGHTS; i++) {
       const l = new THREE.PointLight("#ffbd70", 0, 9, 1.4);
-      l.userData.base = 4;
+      l.userData.base = l.userData.day = 4;
       this.scene.add(l);
       this.pieces.set(`wl:${i}`, l);
     }
@@ -723,6 +730,7 @@ export class LibraryScene {
     else if (kind === "plant" || kind === "plant2") obj = this.makePlant();
     if (obj) {
       enableShadows(obj);
+      this.dressGifts(obj);
       this.scene.add(obj);
     }
     return obj;
@@ -1064,6 +1072,7 @@ export class LibraryScene {
     );
     outside.position.set(0, (WIN_APEX + WIN.bottom) / 2, -WALL_T - 0.05);
     outside.userData.noShadow = true;
+    outside.userData.sky = true;
     g.add(outside);
     // leaded glass, warm and a little coloured in the head
     const glassShape = gothicShape(0, w, WIN.bottom, WIN.spring);
@@ -1082,6 +1091,7 @@ export class LibraryScene {
     );
     glass.position.z = zM;
     glass.userData.noShadow = true;
+    glass.userData.glass = true;
     g.add(glass);
 
     // tracery: mullions, a transom and a rose in the head
@@ -1376,6 +1386,7 @@ export class LibraryScene {
       this.buildLamp(lx, TABLE_H + 0.16, 0, 0.9, g);
       this.lightPool(lx, TABLE_H + 0.04, 0, 1.6, 1.2, 0.22, g);
     }
+    g.add(this.makeCandles());
     // computers, laptops, books and papers at some of the places
     const kit = variant === 0 ? ["monitor", "laptop", "", "laptop", "books", "monitor"] : ["", "monitor", "laptop", "books", "laptop", ""];
     seats.forEach(([x, side], i) => {
@@ -1394,6 +1405,137 @@ export class LibraryScene {
         g.add(paper);
       }
     });
+    return g;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Gifts bought with XP                                               */
+  /* ---------------------------------------------------------------- */
+
+  /** Shows or hides the gifts the reader owns: the cat, the candles, gold spines and the night sky. */
+  setGifts(next: RoomGifts) {
+    const goldChanged = next.gold !== this.gifts.gold;
+    this.gifts = { ...next };
+    for (const obj of this.pieces.values()) this.dressGifts(obj);
+    setGildedSpines(next.gold);
+    if (goldChanged) {
+      for (const rec of this.cases) {
+        if (!rec?.view) continue;
+        if (this.openBookMesh && rec.books.includes(this.openBookMesh)) rec.signature = "";
+        else this.fillBooks(rec, rec.view);
+      }
+    }
+    const night = next.night;
+    if (this.fills) {
+      this.fills.ambient.intensity = night ? 0.14 : 0.3;
+      this.fills.hemi.intensity = night ? 0.2 : 0.5;
+      this.fills.hemi.color.set(night ? "#b9c6ff" : "#ffe6c0");
+      this.fills.fill.intensity = night ? 0.08 : 0.3;
+    }
+    if (this.key) {
+      this.key.color.set(night ? "#9fb6ff" : "#ffbf73");
+      this.key.intensity = night ? 0.35 : 2.2;
+    }
+    for (const [key, obj] of this.pieces) {
+      const l = obj as THREE.PointLight;
+      if (!l.isPointLight || l.userData.day === undefined) continue;
+      l.userData.base = (l.userData.day as number) * (night ? 1.45 : 1);
+      const p = this.placed.get(key);
+      if (p) this.put(l, p);
+    }
+    this.renderer.toneMappingExposure = night ? 1.05 : 0.95;
+    this.shadowsDirty = true;
+  }
+
+  private dressGifts(obj: THREE.Object3D) {
+    obj.traverse((o) => {
+      const gift = o.userData.gift as keyof RoomGifts | undefined;
+      if (gift) o.visible = this.gifts[gift];
+      if (o.userData.sky) {
+        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial;
+        if (this.gifts.night) m.color.setRGB(0.16, 0.2, 0.42);
+        else m.color.setRGB(1.25, 1.1, 0.9);
+      }
+      if (o.userData.glass) {
+        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial;
+        if (this.gifts.night) m.color.setRGB(0.42, 0.46, 0.7);
+        else m.color.setRGB(1.15, 1.0, 0.8);
+      }
+    });
+  }
+
+  /** Three church candles down a table's reading rail (the "candlelight" gift). */
+  private makeCandles() {
+    const g = new THREE.Group();
+    g.userData.gift = "candles";
+    g.visible = false;
+    const wax = new THREE.MeshStandardMaterial({ color: "#f4ead4", roughness: 0.55 });
+    const brass = new THREE.MeshStandardMaterial({ color: "#b8893a", roughness: 0.3, metalness: 0.8 });
+    const flame = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.0, 0.7) });
+    [-1.6, 0, 1.6].forEach((x, i) => {
+      const h = 0.16 + (i % 2) * 0.06;
+      const holder = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 20), brass);
+      holder.position.set(x, TABLE_H + 0.05, 0);
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, h, 14), wax);
+      candle.position.set(x, TABLE_H + 0.06 + h / 2, 0);
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.018, 10, 8), flame);
+      f.scale.set(1, 2.1, 1);
+      f.position.set(x, TABLE_H + 0.06 + h + 0.035, 0);
+      f.userData.noShadow = true;
+      g.add(holder, candle, f);
+    });
+    return g;
+  }
+
+  /** A ginger cat asleep on the corner of the desk (the "library cat" gift). */
+  private makeCat() {
+    const g = new THREE.Group();
+    g.userData.gift = "cat";
+    g.visible = false;
+    const fur = new THREE.MeshStandardMaterial({ color: "#c7772f", roughness: 0.95 });
+    const pale = new THREE.MeshStandardMaterial({ color: "#f1dcc0", roughness: 0.95 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#2a1a10", roughness: 0.6 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), fur);
+    body.scale.set(0.2, 0.11, 0.15);
+    body.position.y = 0.1;
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), pale);
+    chest.scale.set(0.09, 0.075, 0.1);
+    chest.position.set(0.12, 0.08, 0.06);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), fur);
+    head.scale.set(1, 0.85, 1);
+    head.position.set(0.15, 0.12, 0.1);
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 10), pale);
+    muzzle.position.set(0.2, 0.1, 0.16);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 6), dark);
+    nose.position.set(0.215, 0.115, 0.195);
+    g.add(body, chest, head, muzzle, nose);
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.06, 4), fur);
+      ear.position.set(0.15 + s * 0.045, 0.2, 0.085);
+      ear.rotation.z = -s * 0.35;
+      g.add(ear);
+      // closed eyes, two small dark arcs
+      const eye = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0035, 4, 10, Math.PI), dark);
+      eye.position.set(0.15 + s * 0.032, 0.13, 0.177);
+      eye.rotation.z = Math.PI;
+      g.add(eye);
+    }
+    // stripes across the back
+    for (let i = 0; i < 4; i++) {
+      const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.135 - i * 0.004, 0.008, 4, 18, Math.PI * 0.8), new THREE.MeshStandardMaterial({ color: "#8f4d1c", roughness: 0.95 }));
+      stripe.rotation.set(0, Math.PI / 2, Math.PI * 0.1);
+      stripe.scale.set(1, 0.8, 1.1);
+      stripe.position.set(-0.1 + i * 0.05, 0.1, 0);
+      g.add(stripe);
+    }
+    // the tail curled round to the front
+    const tail = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.025, 8, 24, Math.PI * 1.1), fur);
+    tail.rotation.x = Math.PI / 2;
+    tail.rotation.z = Math.PI * 0.05;
+    tail.position.set(0, 0.03, 0.02);
+    g.add(tail);
+    g.position.set(-1.0, DESK_H + 0.045, 0.38);
+    g.rotation.y = 0.5;
     return g;
   }
 
@@ -1514,6 +1656,8 @@ export class LibraryScene {
     quill.position.set(0 + 0.62, DESK_H + 0.27, 0 - 0.56);
     quill.rotation.z = 0.5;
     g.add(ink, quill);
+
+    g.add(this.makeCat());
 
     // the reader's chair
     const chair = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.55), legMat);
@@ -2554,7 +2698,7 @@ export class LibraryScene {
     if (this.dust) this.dust.position.y = 0.6 + Math.sin(t * 0.2) * 0.05;
     if (this.beamMat) {
       const u = this.beamMat.uniforms.uStrength;
-      const want = this.mode === "hall" || this.growing ? 0.05 : 0.018;
+      const want = this.gifts.night ? 0 : this.mode === "hall" || this.growing ? 0.05 : 0.018;
       u.value += (want - u.value) * Math.min(1, dt * 3);
     }
     if (this.fireLight) {
