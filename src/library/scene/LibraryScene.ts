@@ -88,19 +88,39 @@ const PAINT = {
   frame: "#3a2414",
 };
 
-/** Which wall the i-th bookcase stands on, and in which bay: left, right, left, right... from the back. */
+/** Depth of the wing that opens off the back of the hall, to the left. */
+const WING_D = 6.4;
+/** Spare floor at the far end of the wing, before its end wall. */
+const WING_END = 0.3;
+/** The open sides of the room are closed with a balustrade, set this far out from the hall. */
+const EDGE = 0.12;
+
+/**
+ * Where the i-th bookcase stands. The room is shaped like a mirrored Г: the
+ * main hall runs from the back wall towards the camera, with an arcade only
+ * on its right; a wing opens off the back of the hall to the left. Bookcases
+ * take turns: right arcade, wing, right arcade, wing...
+ */
 function sideOf(i: number) {
-  return { side: i % 2 === 0 ? ("left" as const) : ("right" as const), k: Math.floor(i / 2) };
+  return { side: i % 2 === 0 ? ("right" as const) : ("wing" as const), k: Math.floor(i / 2) };
 }
-/** Bays along each side: one per pair of bookcases, plus the open bay at the front with the reading desk. */
+/** Bays along the right side: one per bookcase there, plus the open bay at the front with the reading desk. */
 function bayCount(n: number) {
   return Math.ceil(Math.max(n, STARTER_CASES) / 2) + 1;
+}
+/** Bays in the left wing: one per bookcase there. */
+function wingBays(n: number) {
+  return Math.floor(Math.max(n, STARTER_CASES) / 2);
 }
 function hallDepth(bays: number) {
   return BACK_ZONE + bays * BAY + FRONT_MARGIN;
 }
 function bayZ(k: number) {
   return ZB + BACK_ZONE + (k + 0.5) * BAY;
+}
+/** Centre of the k-th bay of the wing, counting outwards from the hall. */
+function wingX(k: number) {
+  return -HW - (k + 0.5) * BAY;
 }
 
 /** Where a piece of furniture (or a light) stands. s scales it in and out. */
@@ -116,32 +136,43 @@ const place = (x: number, z: number, rotY = 0, extra: Partial<Place> = {}): Plac
   ...extra,
 });
 
-type Dims = { D: number };
+/** D: depth of the main hall; L: length of the left wing; WD: its depth (both 0 until it is built). */
+type Dims = { D: number; L: number; WD: number };
 type Layout = Dims & { n: number; places: Map<string, Place> };
 
-/** Everything in the hall, worked out from how many bookcases it holds. */
+function dimsFor(n: number): Dims {
+  const w = wingBays(n);
+  return { D: hallDepth(bayCount(n)), L: w ? w * BAY + WING_END : 0, WD: w ? WING_D : 0 };
+}
+
+/** Everything in the room, worked out from how many bookcases it holds. */
 function computeLayout(n: number): Layout {
   const bays = bayCount(n);
-  const D = hallDepth(bays);
-  const ZF = ZB + D;
+  const wing = wingBays(n);
+  const dims = dimsFor(n);
+  const ZF = ZB + dims.D;
   const places = new Map<string, Place>();
-  const left = Math.PI / 2;
   const right = -Math.PI / 2;
 
   places.set("back", place(0, ZB));
-  for (let k = 0; k < bays; k++) {
-    places.set(`bay:L:${k}`, place(-HW, bayZ(k), left));
-    places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
-  }
-  places.set("newel:L", place(-(HW - GAL_D + 0.1), ZF - FRONT_MARGIN));
+  for (let k = 0; k < bays; k++) places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
+  for (let k = 0; k < wing; k++) places.set(`bay:W:${k}`, place(wingX(k), ZB, 0));
   places.set("newel:R", place(HW - GAL_D + 0.1, ZF - FRONT_MARGIN));
+  // the wing's gallery ends where the wing opens into the hall
+  if (wing) places.set("newel:W", place(-HW, ZB + GAL_D - 0.1));
 
   // a long table across the hall in every bay, the reading desk in the open bay at the front
   const front = bayZ(bays - 1);
-  const tables: number[] = [];
+  const tables: { x: number; z: number }[] = [];
   for (let k = 0; k < bays - 1; k++) {
-    tables.push(bayZ(k));
+    tables.push({ x: 0, z: bayZ(k) });
     places.set(`table:${k}`, place(0, bayZ(k), k % 2 ? Math.PI : 0));
+  }
+  // and one in every bay of the wing, between its bookcases and the balustrade
+  const wingTableZ = ZB + GAL_D + (WING_D - GAL_D) / 2 + 0.15;
+  for (let k = 0; k < wing; k++) {
+    tables.push({ x: wingX(k), z: wingTableZ });
+    places.set(`table:W:${k}`, place(wingX(k), wingTableZ, k % 2 ? 0 : Math.PI, { w: 0.86 }));
   }
   places.set("desk", place(0, front + 0.2));
   places.set("tree", place(-3.0, front - 0.1));
@@ -153,15 +184,21 @@ function computeLayout(n: number): Layout {
   for (let i = 0; i < TABLE_LIGHTS; i++) {
     const t = tables.length <= TABLE_LIGHTS ? tables[i] : tables[Math.round((i * (tables.length - 1)) / (TABLE_LIGHTS - 1))];
     // no table yet: the lamp waits, switched off, over the desk
-    places.set(`tl:${i}`, place(0, t ?? front, 0, { y: 1.9, s: t === undefined ? 0 : 1 }));
+    places.set(`tl:${i}`, place(t?.x ?? 0, t?.z ?? front, 0, { y: 1.9, s: t === undefined ? 0 : 1 }));
   }
+  // gallery lights: along the right arcade, and along the wing once there is one
   const span = bays * BAY;
-  for (let i = 0; i < WALL_LIGHTS; i++) {
-    const side = i % 2 ? 1 : -1;
-    const z = ZB + BACK_ZONE + span * ((i + 0.5) / WALL_LIGHTS);
-    places.set(`wl:${i}`, place(side * (HW - 0.9), z, 0, { y: GAL_Y + 1.9 }));
+  const wingLights = wing ? 2 : 0;
+  const rightLights = WALL_LIGHTS - wingLights;
+  for (let i = 0; i < rightLights; i++) {
+    const z = ZB + BACK_ZONE + span * ((i + 0.5) / rightLights);
+    places.set(`wl:${i}`, place(HW - 0.9, z, 0, { y: GAL_Y + 1.9 }));
   }
-  return { n, D, places };
+  for (let i = 0; i < wingLights; i++) {
+    const x = -HW - (dims.L - WING_END) * ((i + 0.5) / wingLights);
+    places.set(`wl:${rightLights + i}`, place(x, ZB + 0.9, 0, { y: GAL_Y + 1.9 }));
+  }
+  return { n, ...dims, places };
 }
 
 export type SceneCallbacks = {
@@ -290,7 +327,7 @@ export class LibraryScene {
 
   /** The room as it stands (while growing, somewhere between two layouts). */
   private layout: Layout | null = null;
-  private dims: Dims = { D: hallDepth(bayCount(STARTER_CASES)) };
+  private dims: Dims = dimsFor(STARTER_CASES);
   private pieces = new Map<string, THREE.Object3D>();
   private placed = new Map<string, Place>();
   private growing = false;
@@ -299,6 +336,8 @@ export class LibraryScene {
   private key!: THREE.DirectionalLight;
   private tableTemplates: (THREE.Group | null)[] = [null, null];
   private bayTemplate: THREE.Group | null = null;
+  private railMats: { oak: THREE.Material; dark: THREE.Material } | null = null;
+  private railBaluster: THREE.BufferGeometry | null = null;
   private winterView: THREE.Texture | null = null;
 
   private focusLight!: THREE.PointLight;
@@ -471,11 +510,18 @@ export class LibraryScene {
   /* ---------------------------------------------------------------- */
 
   private buildShell(d: Dims) {
-    for (const c of this.shell.children) (c as THREE.Mesh).geometry?.dispose();
+    this.shell.traverse((c) => {
+      const mesh = c as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      if (!c.userData.sharedGeo) mesh.geometry.dispose();
+      if ((c as THREE.InstancedMesh).isInstancedMesh) (c as THREE.InstancedMesh).dispose();
+    });
     this.shell.clear();
     const m = this.shellMats;
     const ZF = ZB + d.D;
-    const x0 = -HW - WALL_T;
+    const ZW = ZB + d.WD; // front edge of the wing
+    const XW = -HW - d.L; // far end of the wing
+    const hasWing = d.L > 0.01 && d.WD > 0.01;
     const x1 = HW + WALL_T;
     const z0 = ZB - WALL_T;
     const len = ZF - z0;
@@ -487,26 +533,32 @@ export class LibraryScene {
       this.shell.add(mesh);
       return mesh;
     };
+    // a floor slab with a dark step beneath it, like a model on a plinth
+    const slab = (xa: number, xb: number, za: number, zb: number) => {
+      const w = xb - xa;
+      const l = zb - za;
+      const f = box(w, SLAB_D, l, (xa + xb) / 2, -SLAB_D / 2, (za + zb) / 2, [m.side, m.side, m.floor, m.side, m.side, m.side], false);
+      box(Math.max(0.01, w - 0.36), 0.35, Math.max(0.01, l - 0.36), (xa + xb) / 2, -SLAB_D - 0.175, (za + zb) / 2, m.step, false);
+      return f;
+    };
 
-    // floor slab and a dark step beneath it, like a model on a plinth
-    box(x1 - x0, SLAB_D, len, 0, -SLAB_D / 2, (z0 + ZF) / 2, [m.side, m.side, m.floor, m.side, m.side, m.side], false);
-    box(x1 - x0 - 0.36, 0.35, len - 0.36, 0, -SLAB_D - 0.175, (z0 + ZF) / 2 - 0.0, m.step, false);
-    const floor = this.shell.children[0] as THREE.Mesh;
-    const fm = (floor.material as THREE.MeshStandardMaterial[])[2];
-    fm.map?.repeat.set((x1 - x0) * 0.3, len * 0.3);
+    // the main hall's floor runs out past the balustrade on its open left side
+    const xL = -HW - EDGE - 0.3;
+    slab(xL, x1, z0, ZF);
+    (m.floor as THREE.MeshStandardMaterial).map?.repeat.set((x1 - xL) * 0.3, len * 0.3);
+    if (hasWing) slab(XW - WALL_T, xL + 0.01, z0, ZW + EDGE + 0.3);
 
-    // side walls, panelled oak, cut clean at the open end
-    for (const s of [-1, 1]) {
-      box(WALL_T, WALL_H, len, s * (HW + WALL_T / 2), WALL_H / 2, (z0 + ZF) / 2, [m.wall[0], m.wall[0], m.trim, m.trim, m.trim, m.wall[0]]);
-      // frieze along the top with its gilt band of lettering
-      box(0.08, 0.55, len - WALL_T, s * (HW - 0.04), WALL_H - 0.55, (ZB + ZF) / 2, m.frieze, false);
-      box(0.3, 0.22, len - WALL_T, s * (HW - 0.12), WALL_H - 0.16, (ZB + ZF) / 2, m.trim);
-      box(0.22, 0.14, len - WALL_T, s * (HW - 0.09), WALL_H - 0.92, (ZB + ZF) / 2, m.trim);
-    }
+    // the right wall, panelled oak, cut clean at the open end, with its frieze
+    const wallMats = [m.wall[0], m.wall[0], m.trim, m.trim, m.trim, m.wall[0]];
+    box(WALL_T, WALL_H, len, HW + WALL_T / 2, WALL_H / 2, (z0 + ZF) / 2, wallMats);
+    box(0.08, 0.55, len - WALL_T, HW - 0.04, WALL_H - 0.55, (ZB + ZF) / 2, m.frieze, false);
+    box(0.3, 0.22, len - WALL_T, HW - 0.12, WALL_H - 0.16, (ZB + ZF) / 2, m.trim);
+    box(0.22, 0.14, len - WALL_T, HW - 0.09, WALL_H - 0.92, (ZB + ZF) / 2, m.trim);
     const fmap = m.frieze.map;
     if (fmap) fmap.repeat.set(len / 6, 1);
 
     // back wall with the opening for the great window
+    const x0 = -HW - WALL_T;
     const s = new THREE.Shape();
     s.moveTo(x0, 0);
     s.lineTo(x1, 0);
@@ -518,8 +570,26 @@ export class LibraryScene {
     back.position.set(0, 0, ZB - WALL_T);
     back.castShadow = back.receiveShadow = true;
     this.shell.add(back);
-    box(2 * HW, 0.55, 0.08, 0, WALL_H - 0.55, ZB + 0.04, m.frieze, false);
-    box(2 * HW, 0.22, 0.3, 0, WALL_H - 0.16, ZB + 0.12, m.trim);
+    // its frieze runs on along the wing
+    const fx0 = hasWing ? XW : -HW;
+    box(HW - fx0, 0.55, 0.08, (HW + fx0) / 2, WALL_H - 0.55, ZB + 0.04, m.frieze, false);
+    box(HW - fx0, 0.22, 0.3, (HW + fx0) / 2, WALL_H - 0.16, ZB + 0.12, m.trim);
+
+    if (hasWing) {
+      // the wing's back wall, carrying on from the hall's, and its end wall
+      box(x0 - (XW - WALL_T), WALL_H, WALL_T, (x0 + XW - WALL_T) / 2, WALL_H / 2, ZB - WALL_T / 2, wallMats);
+      const el = ZW - z0;
+      box(WALL_T, WALL_H, el, XW - WALL_T / 2, WALL_H / 2, (z0 + ZW) / 2, wallMats);
+      box(0.08, 0.55, d.WD, XW + 0.04, WALL_H - 0.55, ZB + d.WD / 2, m.frieze, false);
+      box(0.3, 0.22, d.WD, XW + 0.12, WALL_H - 0.16, ZB + d.WD / 2, m.trim);
+      box(0.22, 0.14, d.WD, XW + 0.09, WALL_H - 0.92, ZB + d.WD / 2, m.trim);
+    }
+
+    // the open sides: a balustrade like the galleries', down the hall's left and across the wing's front
+    const xr = -HW - EDGE;
+    const zr = ZW + EDGE;
+    if (ZF - 0.1 > zr) this.railRun(xr, ZF - 0.15, xr, hasWing ? zr : ZB);
+    if (hasWing) this.railRun(XW, zr, xr, zr);
 
     // dust fills the hall, the sun's shadow box follows it
     if (this.dust) {
@@ -527,10 +597,11 @@ export class LibraryScene {
       this.dust.scale.set(2 * HW - 1, 6.5, d.D - 1);
     }
     if (this.beamMat) this.beamMat.uniforms.uFront.value = ZF;
+    const cx = (XW + HW) / 2;
     const cz = ZB + d.D / 2;
-    this.key.target.position.set(0, 0, cz);
+    this.key.target.position.set(cx, 0, cz);
     this.key.position.copy(this.key.target.position).addScaledVector(SUN_DIR, -40);
-    const r = Math.hypot(2 * HW + 2, d.D, WALL_H) / 2 + 2;
+    const r = Math.hypot(HW - XW + 2, d.D, WALL_H) / 2 + 2;
     const sc = this.key.shadow.camera;
     sc.left = -r;
     sc.right = r;
@@ -541,6 +612,44 @@ export class LibraryScene {
     sc.updateProjectionMatrix();
     this.key.target.updateMatrixWorld();
     this.shadowsDirty = true;
+  }
+
+  /**
+   * A run of balustrade on the floor, from (xa, za) to (xb, zb): the same
+   * turned balusters, rails and square posts as the galleries above.
+   */
+  private railRun(xa: number, za: number, xb: number, zb: number) {
+    const len = Math.hypot(xb - xa, zb - za);
+    if (len < 0.05) return;
+    this.railMats ??= {
+      oak: this.woodMaterial(PAINT.gallery, [0.6, 0.6], 0.45),
+      dark: this.woodMaterial(PAINT.caseDark, [0.6, 0.6], 0.6),
+    };
+    this.railBaluster ??= this.balusterGeometry(RAIL_H - 0.21);
+    const { oak, dark } = this.railMats;
+    const g = new THREE.Group();
+    g.position.set((xa + xb) / 2, 0, (za + zb) / 2);
+    g.rotation.y = -Math.atan2(zb - za, xb - xa);
+    const part = (mesh: THREE.Mesh, x: number, y: number) => {
+      mesh.position.set(x, y, 0);
+      mesh.castShadow = mesh.receiveShadow = true;
+      g.add(mesh);
+    };
+    part(new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.24), dark), 0, 0.06);
+    part(new THREE.Mesh(new THREE.BoxGeometry(len, 0.11, 0.26), oak), 0, RAIL_H - 0.055);
+    const posts = Math.max(1, Math.round(len / (BAY / 2)));
+    for (let i = 0; i <= posts; i++) part(new THREE.Mesh(new THREE.BoxGeometry(0.24, RAIL_H + 0.12, 0.3), dark), -len / 2 + (i * len) / posts, (RAIL_H + 0.12) / 2);
+    const count = Math.max(1, Math.floor(len / 0.19));
+    const bal = new THREE.InstancedMesh(this.railBaluster, oak, count);
+    bal.userData.sharedGeo = true;
+    const m4 = new THREE.Matrix4();
+    for (let i = 0; i < count; i++) {
+      m4.makeTranslation(-len / 2 + (i + 0.5) * (len / count), 0.12, 0);
+      bal.setMatrixAt(i, m4);
+    }
+    bal.castShadow = bal.receiveShadow = true;
+    g.add(bal);
+    this.shell.add(g);
   }
 
   /* ---------------------------------------------------------------- */
@@ -557,8 +666,8 @@ export class LibraryScene {
     } else if (kind === "deco") obj = this.makeDecoCase(key);
     else if (kind === "newel") obj = this.makeNewel();
     else if (kind === "table") {
-      const k = Number(key.split(":")[1]);
-      const variant = k % 2;
+      const parts = key.split(":");
+      const variant = parts[1] === "W" ? (Number(parts[2]) + 1) % 2 : Number(parts[1]) % 2;
       this.tableTemplates[variant] ??= this.makeTable(variant);
       obj = this.tableTemplates[variant]!.clone();
     } else if (kind === "desk") obj = this.makeDesk();
@@ -603,7 +712,7 @@ export class LibraryScene {
     const keys = new Set([...from.keys(), ...to.places.keys()]);
     const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
     const frame = (k: number) => {
-      const dims: Dims = { D: lerp(fromDims.D, to.D, k) };
+      const dims: Dims = { D: lerp(fromDims.D, to.D, k), L: lerp(fromDims.L, to.L, k), WD: lerp(fromDims.WD, to.WD, k) };
       this.dims = dims;
       this.buildShell(dims);
       for (const key of keys) {
@@ -1563,12 +1672,14 @@ export class LibraryScene {
 
   private caseTransform(index: number) {
     const { side, k } = sideOf(index);
-    const sx = side === "left" ? -1 : 1;
+    if (side === "wing") {
+      return { x: wingX(k), z: ZB + CASE_D / 2 + 0.02, rotY: 0, normal: new THREE.Vector3(0, 0, 1) };
+    }
     return {
-      x: sx * (HW - CASE_D / 2 - 0.02),
+      x: HW - CASE_D / 2 - 0.02,
       z: bayZ(k),
-      rotY: side === "left" ? Math.PI / 2 : -Math.PI / 2,
-      normal: new THREE.Vector3(-sx, 0, 0),
+      rotY: -Math.PI / 2,
+      normal: new THREE.Vector3(-1, 0, 0),
     };
   }
 
@@ -1849,10 +1960,18 @@ export class LibraryScene {
    * enough for the whole model to fit the screen, leaving room for the UI below.
    */
   private hallBounds() {
-    const ZF = ZB + this.dims.D;
+    const { D, L, WD } = this.dims;
+    const ZF = ZB + D;
     const pts: THREE.Vector3[] = [];
-    for (const x of [-HW - WALL_T, HW + WALL_T])
-      for (const y of [-SLAB_D, WALL_H]) for (const z of [ZB - WALL_T, ZF]) pts.push(new THREE.Vector3(x, y, z));
+    const corner = (x: number, z: number) => {
+      for (const y of [-SLAB_D, WALL_H]) pts.push(new THREE.Vector3(x, y, z));
+    };
+    const xl = -HW - EDGE - 0.3;
+    corner(HW + WALL_T, ZB - WALL_T);
+    corner(HW + WALL_T, ZF);
+    corner(xl, ZF);
+    corner(Math.min(xl, -HW - L - WALL_T), ZB - WALL_T);
+    if (L > 0.01) corner(-HW - L - WALL_T, ZB + WD + EDGE + 0.3);
     return pts;
   }
 
