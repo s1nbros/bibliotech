@@ -1040,9 +1040,11 @@ export class LibraryScene {
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `varying vec2 vUv; uniform vec3 uColor; uniform float uStrength;
         void main(){
-          float along = pow(1.0 - vUv.y, 1.5) * smoothstep(0.0, 0.05, vUv.y);
-          float across = pow(sin(3.14159 * vUv.x), 0.7);
-          gl_FragColor = vec4(uColor * uStrength * along * across, 1.0);
+          // clamp before every pow: a negative base gives NaN on real GPUs, and bloom smears NaN over the screen
+          vec2 uv = clamp(vUv, 0.0, 1.0);
+          float along = pow(max(1.0 - uv.y, 0.0), 1.5) * smoothstep(0.0, 0.05, uv.y);
+          float across = pow(max(sin(3.14159 * uv.x), 0.0), 0.7);
+          gl_FragColor = vec4(max(uColor * uStrength * along * across, vec3(0.0)), 1.0);
         }`,
       transparent: true,
       depthWrite: false,
