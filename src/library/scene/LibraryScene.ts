@@ -132,20 +132,17 @@ function computeLayout(n: number): Layout {
   for (let k = 0; k < bays; k++) {
     places.set(`bay:L:${k}`, place(-HW, bayZ(k), left));
     places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
-    // a bay without a bookcase of its own is filled with old volumes
-    if (2 * k >= n || k === bays - 1) places.set(`deco:L:${k}`, place(-HW, bayZ(k), left));
-    if (2 * k + 1 >= n || k === bays - 1) places.set(`deco:R:${k}`, place(HW, bayZ(k), right));
   }
   places.set("newel:L", place(-(HW - GAL_D + 0.1), ZF - FRONT_MARGIN));
   places.set("newel:R", place(HW - GAL_D + 0.1, ZF - FRONT_MARGIN));
 
   // a long table across the hall in every bay, the reading desk in the open bay at the front
+  const front = bayZ(bays - 1);
   const tables: number[] = [];
   for (let k = 0; k < bays - 1; k++) {
     tables.push(bayZ(k));
     places.set(`table:${k}`, place(0, bayZ(k), k % 2 ? Math.PI : 0));
   }
-  const front = bayZ(bays - 1);
   places.set("desk", place(0, front + 0.2));
   places.set("tree", place(-3.0, front - 0.1));
   places.set("globe", place(3.3, front + 0.6));
@@ -155,7 +152,8 @@ function computeLayout(n: number): Layout {
   // a fixed set of lamps: the same number of lights whatever the size, so nothing recompiles
   for (let i = 0; i < TABLE_LIGHTS; i++) {
     const t = tables.length <= TABLE_LIGHTS ? tables[i] : tables[Math.round((i * (tables.length - 1)) / (TABLE_LIGHTS - 1))];
-    places.set(`tl:${i}`, place(0, t ?? tables[0], 0, { y: 1.9, s: t === undefined ? 0 : 1 }));
+    // no table yet: the lamp waits, switched off, over the desk
+    places.set(`tl:${i}`, place(0, t ?? front, 0, { y: 1.9, s: t === undefined ? 0 : 1 }));
   }
   const span = bays * BAY;
   for (let i = 0; i < WALL_LIGHTS; i++) {
@@ -312,6 +310,7 @@ export class LibraryScene {
   private treeLightBase: THREE.Color[] = [];
   private openBookMesh: THREE.Mesh | null = null;
   private beamMat: THREE.ShaderMaterial | null = null;
+  private shelvesShown = false;
 
   private woodTex: THREE.Texture | null = null;
   private leatherTex: THREE.Texture | null = null;
@@ -327,7 +326,7 @@ export class LibraryScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, small ? 1.5 : 1.75));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.3;
+    this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
@@ -344,7 +343,7 @@ export class LibraryScene {
     });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.w / 2, size.h / 2), 0.45, 0.5, 0.92);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.w / 2, size.h / 2), 0.28, 0.45, 0.95);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -432,11 +431,11 @@ export class LibraryScene {
 
   private buildLights() {
     // golden fill, as if the whole hall were full of late sun bouncing off old oak
-    this.scene.add(new THREE.AmbientLight("#ffd2a0", 0.6));
-    this.scene.add(new THREE.HemisphereLight("#ffe6c0", "#7a4a22", 1.05));
+    this.scene.add(new THREE.AmbientLight("#ffd2a0", 0.3));
+    this.scene.add(new THREE.HemisphereLight("#ffe6c0", "#7a4a22", 0.5));
 
     // the low sun, slanting in through the great window and over the walls
-    const key = new THREE.DirectionalLight("#ffbf73", 3.4);
+    const key = new THREE.DirectionalLight("#ffbf73", 2.2);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.bias = -0.0004;
@@ -446,20 +445,20 @@ export class LibraryScene {
     this.scene.add(key, key.target);
 
     // a soft warm light from the open end, so the arcades are not lost in shadow
-    const fill = new THREE.DirectionalLight("#ffcf9a", 0.8);
+    const fill = new THREE.DirectionalLight("#ffcf9a", 0.3);
     fill.position.set(6, 14, 40);
     this.scene.add(fill);
 
     // a fixed pool of lamps the layout moves about: over the tables, along the galleries
     for (let i = 0; i < TABLE_LIGHTS; i++) {
       const l = new THREE.PointLight("#ffcf8a", 0, 7, 1.6);
-      l.userData.base = 4.5;
+      l.userData.base = 2.2;
       this.scene.add(l);
       this.pieces.set(`tl:${i}`, l);
     }
     for (let i = 0; i < WALL_LIGHTS; i++) {
       const l = new THREE.PointLight("#ffbd70", 0, 9, 1.4);
-      l.userData.base = 10;
+      l.userData.base = 4;
       this.scene.add(l);
       this.pieces.set(`wl:${i}`, l);
     }
@@ -527,6 +526,7 @@ export class LibraryScene {
       this.dust.position.set(-HW + 0.5, 0.6, ZB + 0.5);
       this.dust.scale.set(2 * HW - 1, 6.5, d.D - 1);
     }
+    if (this.beamMat) this.beamMat.uniforms.uFront.value = ZF;
     const cz = ZB + d.D / 2;
     this.key.target.position.set(0, 0, cz);
     this.key.position.copy(this.key.target.position).addScaledVector(SUN_DIR, -40);
@@ -762,7 +762,7 @@ export class LibraryScene {
     // a little brass sconce glowing between bays
     const sconce = new THREE.Mesh(
       new THREE.SphereGeometry(0.09, 12, 8),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.3, 1.2), toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.35, 0.75), toneMapped: false }),
     );
     sconce.position.set(BAY / 2, top + 1.9, 0.5);
     g.add(sconce);
@@ -880,7 +880,7 @@ export class LibraryScene {
     tex.needsUpdate = true;
     const outside = new THREE.Mesh(
       new THREE.PlaneGeometry(w + 0.4, WIN_APEX - WIN.bottom + 0.4),
-      new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.75, 1.45, 1.05) }),
+      new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.25, 1.1, 0.9) }),
     );
     outside.position.set(0, (WIN_APEX + WIN.bottom) / 2, -WALL_T - 0.05);
     outside.userData.noShadow = true;
@@ -896,7 +896,7 @@ export class LibraryScene {
       new THREE.MeshBasicMaterial({
         map: leadedGlassTexture(),
         transparent: true,
-        color: new THREE.Color(1.6, 1.3, 0.95),
+        color: new THREE.Color(1.15, 1.0, 0.8),
         depthWrite: false,
       }),
     );
@@ -1036,10 +1036,12 @@ export class LibraryScene {
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: new THREE.Color(1.0, 0.72, 0.4) }, uStrength: { value: 0.085 } },
-      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-      fragmentShader: `varying vec2 vUv; uniform vec3 uColor; uniform float uStrength;
+      uniforms: { uColor: { value: new THREE.Color(1.0, 0.72, 0.4) }, uStrength: { value: 0.05 }, uFront: { value: 1000 } },
+      vertexShader: `varying vec2 vUv; varying vec3 vWorld; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+      fragmentShader: `varying vec2 vUv; varying vec3 vWorld; uniform vec3 uColor; uniform float uStrength; uniform float uFront;
         void main(){
+          // the light stays inside the hall: nothing below the floor or past the open end
+          if (vWorld.y < 0.0 || vWorld.z > uFront) discard;
           // clamp before every pow: a negative base gives NaN on real GPUs, and bloom smears NaN over the screen
           vec2 uv = clamp(vUv, 0.0, 1.0);
           float along = pow(max(1.0 - uv.y, 0.0), 1.5) * smoothstep(0.0, 0.05, uv.y);
@@ -1074,7 +1076,7 @@ export class LibraryScene {
     body.position.set(0, 0.36, -0.03);
     const screen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.54, 0.32),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.75, 0.95, 1.35) }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.45, 0.6, 0.8) }),
     );
     screen.position.set(0, 0.36, -0.011);
     g.add(foot, neck, body, screen);
@@ -1094,7 +1096,7 @@ export class LibraryScene {
     back.position.y = 0.115;
     const screen = new THREE.Mesh(
       new THREE.PlaneGeometry(0.31, 0.2),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.85, 1.0, 1.3) }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 0.62, 0.8) }),
     );
     screen.position.set(0, 0.118, 0.006);
     lid.add(back, screen);
@@ -1182,7 +1184,7 @@ export class LibraryScene {
     g.add(new THREE.Mesh(mergeGeometries(seatParts)!, seatMat));
     for (const lx of [-0.72, 0.72]) {
       this.buildLamp(lx, TABLE_H + 0.16, 0, 0.9, g);
-      this.lightPool(lx, TABLE_H + 0.04, 0, 1.8, 1.4, 0.4, g);
+      this.lightPool(lx, TABLE_H + 0.04, 0, 1.6, 1.2, 0.22, g);
     }
     // computers, laptops, books and papers at some of the places
     const kit = variant === 0 ? ["monitor", "laptop", "", "laptop", "books", "monitor"] : ["", "monitor", "laptop", "books", "laptop", ""];
@@ -1277,8 +1279,8 @@ export class LibraryScene {
     g.add(inlay);
 
     this.buildLamp(-1.05, DESK_H + 0.045, -0.45, 1.25, g);
-    this.lightPool(-0.4, DESK_H + 0.05, -0.1, 2.6, 1.6, 0.55, g);
-    const deskLight = new THREE.PointLight("#ffd79a", 5, 5, 1.5);
+    this.lightPool(-0.4, DESK_H + 0.05, -0.1, 2.2, 1.4, 0.3, g);
+    const deskLight = new THREE.PointLight("#ffd79a", 2.2, 4, 1.6);
     deskLight.position.set(0 - 0.6, DESK_H + 0.9, 0 - 0.1);
     g.add(deskLight);
 
@@ -1450,7 +1452,7 @@ export class LibraryScene {
       root.add(box, r1, r2);
     }
 
-    const tl = new THREE.PointLight("#ffb661", 9, 9, 1.5);
+    const tl = new THREE.PointLight("#ffb661", 3.5, 6, 1.6);
     tl.position.set(base.x - 0.6, 2.2, base.z + 1.6);
     root.add(tl);
     return root;
@@ -1779,7 +1781,8 @@ export class LibraryScene {
    * grows to fit them; the promise resolves once it has finished growing.
    */
   setShelves(views: ShelfView[]): Promise<void> {
-    const first = this.cases.length === 0;
+    const first = !this.shelvesShown;
+    this.shelvesShown = true;
     const fresh: CaseRecord[] = [];
     views.forEach((view, index) => {
       const existing = this.cases[index];
@@ -1794,7 +1797,10 @@ export class LibraryScene {
     this.shadowsDirty = true;
     const n = Math.max(STARTER_CASES, views.length);
     if (this.layout && this.layout.n === n) return Promise.resolve();
-    if (first || !this.layout) return this.applyLayout(computeLayout(n), false);
+    if (first || !this.layout) {
+      this.growing = false;
+      return this.applyLayout(computeLayout(n), false);
+    }
 
     for (const rec of fresh) {
       rec.group.scale.setScalar(0.0001);
@@ -2317,7 +2323,7 @@ export class LibraryScene {
     if (this.dust) this.dust.position.y = 0.6 + Math.sin(t * 0.2) * 0.05;
     if (this.beamMat) {
       const u = this.beamMat.uniforms.uStrength;
-      const want = this.mode === "hall" || this.growing ? 0.085 : 0.025;
+      const want = this.mode === "hall" || this.growing ? 0.05 : 0.018;
       u.value += (want - u.value) * Math.min(1, dt * 3);
     }
     if (this.fireLight) {

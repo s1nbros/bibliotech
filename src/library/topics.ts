@@ -10,8 +10,8 @@ export const LEGACY_SHELF_IDS = [
   "computer-science",
 ];
 
-/** The library opens as a small room with three bookcases the visitor names. */
-export const STARTER_CASES = 3;
+/** The library opens as a small, empty room; every bookcase the visitor adds makes it bigger. */
+export const STARTER_CASES = 0;
 /** The room keeps growing up to this many bookcases. */
 export const MAX_CASES = 16;
 export const SLOTS_PER_CASE = 8;

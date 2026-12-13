@@ -326,7 +326,7 @@ export default function LibraryApp() {
         <nav className="bt-directory" aria-label="Bookcases">
           <p className="bt-dir-hint">
             <span className="bt-desk-only">Drag to turn the room · scroll to zoom · </span>
-            {views.some((v) => !v.title) ? "name a bookcase to begin" : "pick a bookcase"}
+            {!views.length ? "add your first bookcase to begin" : views.some((v) => !v.title) ? "name a bookcase to begin" : "pick a bookcase"}
           </p>
           <ul>
             {views.map((v) => (
@@ -427,7 +427,7 @@ export default function LibraryApp() {
             </p>
             <ol className="bt-intro-steps">
               <li>
-                <b>Name a bookcase</b> for each subject you study. Add more and the room grows.
+                <b>Add a bookcase</b> for each subject you study. The room starts small and grows with every one.
               </li>
               <li>
                 <b>Pick a blank book</b> and give it the topic it will hold.

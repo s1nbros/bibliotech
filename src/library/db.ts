@@ -1,5 +1,5 @@
 import type { Book, Shelf } from "./types";
-import { LEGACY_SHELF_IDS, SLOTS_PER_CASE, STARTER_CASES } from "./topics";
+import { LEGACY_SHELF_IDS } from "./topics";
 
 /**
  * Everything is stored privately in this browser with IndexedDB:
@@ -43,40 +43,27 @@ async function store(name: "shelves" | "books", mode: IDBTransactionMode) {
   return db.transaction(name, mode).objectStore(name);
 }
 
-function starterShelves(): Shelf[] {
-  return Array.from({ length: STARTER_CASES }, (_, order) => ({
-    id: uid(),
-    title: "",
-    slotCount: SLOTS_PER_CASE,
-    order,
-  }));
-}
-
 /**
- * First visit: three unnamed bookcases. Visitors of the old version who never
- * wrote a book still have the eight pre-named cases; those move to the new
- * starter room too. Anyone with books keeps their shelves as they are.
+ * The room starts empty: visitors add and name their own bookcases. Bookcases
+ * left over from earlier versions that were never used (the eight pre-named
+ * ones, or the unnamed starter ones) are cleared away; any bookcase that holds
+ * a book is kept as it is.
  */
 export async function loadShelves(): Promise<Shelf[]> {
   const s = await store("shelves", "readonly");
   const existing = (await done(s.getAll())) as Shelf[];
-  let fresh = existing.length === 0;
-  if (!fresh && existing.every((x) => LEGACY_SHELF_IDS.includes(x.id))) {
-    const books = await loadBooks();
-    fresh = books.length === 0;
-  }
-  if (fresh) {
+  if (!existing.length) return [];
+  const used = new Set((await loadBooks()).map((b) => b.shelfId));
+  const stale = existing.filter((x) => !used.has(x.id) && (LEGACY_SHELF_IDS.includes(x.id) || !x.title.trim()));
+  if (stale.length) {
     const w = await store("shelves", "readwrite");
-    for (const old of existing) w.delete(old.id);
-    const shelves = starterShelves();
-    for (const shelf of shelves) w.put(shelf);
+    for (const old of stale) w.delete(old.id);
     await new Promise<void>((resolve, reject) => {
       w.transaction.oncomplete = () => resolve();
       w.transaction.onerror = () => reject(w.transaction.error);
     });
-    return shelves;
   }
-  return existing.sort((a, b) => a.order - b.order);
+  return existing.filter((x) => !stale.includes(x)).sort((a, b) => a.order - b.order);
 }
 
 export async function saveShelf(shelf: Shelf) {
