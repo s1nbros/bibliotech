@@ -6,6 +6,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
+import { makeStatue } from "./statues";
 import {
   backdropTexture,
   coverTexture,
@@ -104,7 +105,7 @@ const EDGE = 0.12;
 function sideOf(i: number) {
   return { side: i % 2 === 0 ? ("right" as const) : ("wing" as const), k: Math.floor(i / 2) };
 }
-/** A tall window after every RIGHT_RUN bookcases down the right arcade, and every WING_RUN along the wing. */
+/** A statue in its niche after every RIGHT_RUN bookcases down the right arcade; a tall window after every WING_RUN along the wing. */
 const RIGHT_RUN = 3;
 const WING_RUN = 2;
 function rightCases(n: number) {
@@ -159,8 +160,8 @@ const place = (x: number, z: number, rotY = 0, extra: Partial<Place> = {}): Plac
 
 /** D: depth of the main hall; L: length of the left wing; WD: its depth (both 0 until it is built). */
 type Dims = { D: number; L: number; WD: number };
-/** winR: z of each window down the right wall; winW: x of each window along the wing's back wall. */
-type Layout = Dims & { n: number; places: Map<string, Place>; winR: number[]; winW: number[] };
+/** winW: x of each window along the wing's back wall. */
+type Layout = Dims & { n: number; places: Map<string, Place>; winW: number[] };
 
 function dimsFor(n: number): Dims {
   const w = wingBays(n);
@@ -175,18 +176,16 @@ function computeLayout(n: number): Layout {
   const ZF = ZB + dims.D;
   const places = new Map<string, Place>();
   const right = -Math.PI / 2;
-  const winRSlots = windowSlots(rightCases(n), RIGHT_RUN);
+  const statueSlots = windowSlots(rightCases(n), RIGHT_RUN);
   const winWSlots = windowSlots(wingCases(n), WING_RUN);
 
   places.set("back", place(0, ZB));
-  // every slot along an arm is an arcade bay, except the windows
-  for (let k = 0; k < bays; k++) {
-    if (!winRSlots.includes(k)) places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
-  }
+  // every slot along an arm is an arcade bay, except the wing's windows; the right arcade's statues stand in bays of their own
+  for (let k = 0; k < bays; k++) places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
   for (let k = 0; k < wing; k++) {
     if (!winWSlots.includes(k)) places.set(`bay:W:${k}`, place(wingX(k), ZB, 0));
   }
-  winRSlots.forEach((k, m) => places.set(`win:R:${m}`, place(HW, bayZ(k), right)));
+  statueSlots.forEach((k, m) => places.set(`statue:${m}`, place(HW, bayZ(k), right)));
   winWSlots.forEach((k, m) => places.set(`win:W:${m}`, place(wingX(k), ZB, 0)));
   places.set("newel:R", place(HW - GAL_D + 0.1, ZF - FRONT_MARGIN));
   // the wing's gallery ends where the wing opens into the hall
@@ -229,7 +228,7 @@ function computeLayout(n: number): Layout {
     const x = -HW - (dims.L - WING_END) * ((i + 0.5) / wingLights);
     places.set(`wl:${rightLights + i}`, place(x, ZB + 0.9, 0, { y: GAL_Y + 1.9 }));
   }
-  return { n, ...dims, places, winR: winRSlots.map(bayZ), winW: winWSlots.map(wingX) };
+  return { n, ...dims, places, winW: winWSlots.map(wingX) };
 }
 
 export type SceneCallbacks = {
@@ -370,6 +369,7 @@ export class LibraryScene {
   private railMats: { oak: THREE.Material; dark: THREE.Material } | null = null;
   private railBaluster: THREE.BufferGeometry | null = null;
   private shadowOnly: THREE.Material | null = null;
+  private giltMat: THREE.Material | null = null;
   private winterView: THREE.Texture | null = null;
 
   private focusLight!: THREE.PointLight;
@@ -580,11 +580,10 @@ export class LibraryScene {
     (m.floor as THREE.MeshStandardMaterial).map?.repeat.set((x1 - xL) * 0.3, len * 0.3);
     if (hasWing) slab(XW - 0.3, xL + 0.01, z0, ZW + EDGE + 0.3);
     // windows that the walls have grown long enough to hold
-    const winR = (this.layout?.winR ?? []).filter((z) => z + WIN.w / 2 + 0.3 < ZF);
     const winW = hasWing ? (this.layout?.winW ?? []).filter((x) => x - WIN.w / 2 - 0.3 > XW) : [];
 
     // the right wall, panelled oak, cut clean at the open end, with its frieze
-    const right = this.holedWall(0, len, winR.map((z) => z - z0), [m.wall[0], m.trim]);
+    const right = this.holedWall(0, len, [], [m.wall[0], m.trim]);
     right.rotation.y = -Math.PI / 2;
     right.position.set(HW + WALL_T, 0, z0);
     box(0.08, 0.55, len - WALL_T, HW - 0.04, WALL_H - 0.55, (ZB + ZF) / 2, m.frieze, false);
@@ -707,6 +706,7 @@ export class LibraryScene {
     let obj: THREE.Object3D | null = null;
     if (kind === "back") obj = this.makeBackWall();
     else if (kind === "win") obj = this.makeWindowBay();
+    else if (kind === "statue") obj = makeStatue(Number(key.split(":")[1]));
     else if (kind === "bay") {
       this.bayTemplate ??= this.makeBay();
       obj = this.bayTemplate.clone();
@@ -1769,8 +1769,10 @@ export class LibraryScene {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
     group.rotation.y = rotY;
-    const wood = this.paint(PAINT.case, 0.7);
-    const woodDark = this.paint(PAINT.caseDark, 0.8);
+    // the wing's bookcases are a set of their own: green lacquer picked out in gilt, with fluted pilasters
+    const wing = sideOf(index).side === "wing";
+    const wood = wing ? this.paint("#2d4a36", 0.45) : this.paint(PAINT.case, 0.7);
+    const woodDark = wing ? this.paint("#15241a", 0.7) : this.paint(PAINT.caseDark, 0.8);
 
     const back = new THREE.Mesh(new THREE.BoxGeometry(CASE_W, CASE_H, 0.04), woodDark);
     back.position.set(0, CASE_H / 2, -CASE_D / 2 + 0.02);
@@ -1792,6 +1794,7 @@ export class LibraryScene {
     const cornice = new THREE.Mesh(new THREE.BoxGeometry(CASE_W + 0.24, 0.18, CASE_D + 0.14), wood);
     cornice.position.set(0, CASE_H + 0.09, 0.03);
     group.add(cornice);
+    if (wing) this.dressWingCase(group);
 
     // decorative books on the rows nobody writes in
     const deco = new THREE.InstancedMesh(
@@ -1907,6 +1910,34 @@ export class LibraryScene {
     };
     this.fillBooks(rec, view);
     return rec;
+  }
+
+  /** Gilt beading on the shelves, cornice and plinth, and a fluted pilaster with gilt capital and base at each side. */
+  private dressWingCase(group: THREE.Group) {
+    this.giltMat ??= new THREE.MeshStandardMaterial({ color: "#d4aa52", roughness: 0.32, metalness: 0.6 });
+    const gilt = this.giltMat;
+    const lacquer = this.paint("#2d4a36", 0.45);
+    const front = CASE_D / 2;
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      group.add(m);
+    };
+    for (let r = 1; r < CASE_ROWS; r++) add(new THREE.BoxGeometry(CASE_W - 0.14, 0.022, 0.012), gilt, 0, ROW_BASE + r * ROW_H - 0.025, front - 0.01);
+    add(new THREE.BoxGeometry(CASE_W + 0.26, 0.035, 0.012), gilt, 0, CASE_H + 0.09, front + 0.11);
+    add(new THREE.BoxGeometry(CASE_W + 0.1, 0.03, 0.012), gilt, 0, ROW_BASE - 0.02, front + 0.04);
+    const shaftH = CASE_H - ROW_BASE - 0.3;
+    for (const sx of [-1, 1]) {
+      const x = sx * (CASE_W / 2 - 0.02);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.08, shaftH, 12), lacquer);
+      shaft.material = (lacquer as THREE.MeshStandardMaterial).clone();
+      (shaft.material as THREE.MeshStandardMaterial).flatShading = true;
+      shaft.position.set(x, ROW_BASE + 0.15 + shaftH / 2, front + 0.04);
+      group.add(shaft);
+      add(new THREE.BoxGeometry(0.22, 0.12, 0.2), gilt, x, ROW_BASE + 0.08, front + 0.04);
+      add(new THREE.BoxGeometry(0.22, 0.14, 0.2), gilt, x, CASE_H - 0.06, front + 0.04);
+      add(new THREE.SphereGeometry(0.05, 10, 8), gilt, x, CASE_H - 0.16, front + 0.12);
+    }
   }
 
   private slotPlacement(slot: number) {
