@@ -2003,3 +2003,102 @@
     display: none;
   }
 }
+
+/* ================================================================== */
+/* Picture icons (in place of emoji)                                   */
+/* ================================================================== */
+.ico {
+  display: inline-block;
+  flex: none;
+  object-fit: contain;
+  vertical-align: -0.28em;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  user-select: none;
+}
+.ac-chip .ico,
+.ac-float .ico,
+.ac-checkin .ico {
+  vertical-align: middle;
+}
+.ac-feature-icon {
+  width: 68px;
+  height: 68px;
+  background: none;
+  border: 0;
+  margin: -6px 0 -4px -4px;
+}
+.ac-gift-icon {
+  width: 48px;
+  height: 48px;
+  background: rgba(255, 244, 222, 0.05);
+}
+.ac-stats b,
+.ac-inline-ico,
+.ac-board-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ac-board-streak {
+  justify-content: flex-end;
+}
+.ac-gift-row li {
+  align-items: center;
+}
+
+/* Delete a bookcase, and log out from the top bar */
+.bt-root .bt-delete-shelf {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 140, 120, 0.28) !important;
+  background: rgba(40, 14, 10, 0.55);
+  backdrop-filter: blur(10px);
+  font-family: var(--ui) !important;
+  font-size: 14px !important;
+  font-weight: 500;
+  font-style: normal;
+  color: #ffb4a6 !important;
+  transition: background 0.2s, border-color 0.2s;
+}
+.bt-root .bt-delete-shelf:hover:not(:disabled) {
+  background: rgba(194, 58, 46, 0.3);
+  border-color: rgba(255, 140, 120, 0.55) !important;
+}
+.ac-logout {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+  color: var(--ink-2);
+}
+.ac-logout:hover {
+  color: #ffb4a6;
+  border-color: rgba(255, 140, 120, 0.45);
+}
+
+/* the scan film: plays over the reader while the card is read */
+.ac-scan-film {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.6s ease;
+  z-index: 3;
+}
+.ac-scan-film.is-on {
+  opacity: 1;
+  transition-duration: 0.35s;
+}
+.ac-scan-film.is-fading {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ac-scan-film {
+    display: none;
+  }
+}

@@ -2145,11 +2145,22 @@ export class LibraryScene {
 
   /**
    * Puts the bookcases in the room. When there are more than before, the room
-   * grows to fit them; the promise resolves once it has finished growing.
+   * grows to fit them; when there are fewer, the removed bookcases sink away and
+   * the room shrinks. The promise resolves once the room has finished changing.
    */
   setShelves(views: ShelfView[]): Promise<void> {
     const first = !this.shelvesShown;
     this.shelvesShown = true;
+    // bookcases that were removed, or whose bay now holds a different bookcase
+    const gone = this.cases.filter((rec, i) => rec && views[i]?.id !== rec.id);
+    if (gone.length) {
+      // clear hover while every bay still holds its bookcase, then empty the bays
+      this.setHoveredCase(null);
+      this.setHoveredBook(null);
+      this.cb.onHover(null);
+      if (this.focusedCase && gone.includes(this.focusedCase)) this.focusedCase = null;
+      this.cases = this.cases.map((rec) => (gone.includes(rec) ? (undefined as unknown as CaseRecord) : rec));
+    }
     const fresh: CaseRecord[] = [];
     views.forEach((view, index) => {
       const existing = this.cases[index];
@@ -2161,10 +2172,12 @@ export class LibraryScene {
         this.fillBooks(existing, view);
       }
     });
+    this.cases.length = views.length;
     this.shadowsDirty = true;
     const n = Math.max(STARTER_CASES, views.length);
-    if (this.layout && this.layout.n === n) return Promise.resolve();
+    if (this.layout && this.layout.n === n && !gone.length) return Promise.resolve();
     if (first || !this.layout) {
+      gone.forEach((rec) => this.disposeCase(rec));
       this.growing = false;
       return this.applyLayout(computeLayout(n), false);
     }
@@ -2180,6 +2193,12 @@ export class LibraryScene {
     this.setHoveredBook(null);
     this.cb.onHover(null);
     return this.applyLayout(computeLayout(n), true, (k) => {
+      // removed bookcases sink into the floor first, while the room closes in
+      const ks = Math.max(0.0001, 1 - THREE.MathUtils.clamp(k / 0.4, 0, 1));
+      for (const rec of gone) {
+        rec.group.visible = ks > 0.001;
+        rec.group.scale.set(1, ks * ks, 1);
+      }
       const kk = THREE.MathUtils.clamp((k - 0.62) / 0.38, 0, 1);
       const s = Math.max(0.0001, easeOutBack(kk));
       for (const rec of fresh) {
@@ -2187,13 +2206,27 @@ export class LibraryScene {
         rec.group.scale.set(1, s, 1).multiplyScalar(Math.min(1, 0.4 + kk));
       }
     }).then(() => {
+      gone.forEach((rec) => this.disposeCase(rec));
       for (const rec of fresh) {
         rec.group.visible = true;
         rec.group.scale.setScalar(1);
       }
       this.growing = false;
       this.mode = resume;
+      this.shadowsDirty = true;
     });
+  }
+
+  /** Takes a bookcase out of the room and frees what it used on the graphics card. */
+  private disposeCase(rec: CaseRecord) {
+    this.scene.remove(rec.group);
+    rec.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry && !m.geometry.userData.sharedGeo) m.geometry.dispose();
+    });
+    for (const b of rec.books) (b.material as THREE.Material[]).forEach((m) => m.dispose());
+    rec.sign.material.map?.dispose();
+    rec.sign.material.dispose();
   }
 
   /* ---------------------------------------------------------------- */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { account, accountsEnabled, balance, liveStreak, type Friend, type Reader, type ScanResult } from "./service";
 import { CardFace } from "./LibraryCard";
+import { Icon } from "../ui/Icon";
 import { GIFTS, addDays, levelFor, today, type GiftId } from "./gifts";
 
 export type HubTab = "card" | "gifts" | "friends";
@@ -44,7 +45,9 @@ export default function Hub(props: Props) {
         </header>
         <div className="ac-stats">
           <div>
-            <b>🔥 {liveStreak(reader)}</b>
+            <b>
+              <Icon name="flame" size={22} /> {liveStreak(reader)}
+            </b>
             <span>day streak</span>
           </div>
           <div>
@@ -54,7 +57,9 @@ export default function Hub(props: Props) {
             </span>
           </div>
           <div>
-            <b>✦ {balance(reader)}</b>
+            <b>
+              <Icon name="xp" size={22} /> {balance(reader)}
+            </b>
             <span>XP to spend</span>
           </div>
         </div>
@@ -90,9 +95,17 @@ export default function Hub(props: Props) {
                 <button className="ac-btn ac-btn-ghost ac-btn-sm" onClick={() => props.onAuth("login")}>
                   Log in
                 </button>
+                <button className="ac-btn ac-btn-ghost ac-btn-sm" onClick={props.onSignOut} title="Back to the welcome page; your guest card stays in this browser">
+                  Log out
+                </button>
               </>
             ) : (
-              <span>Playing as a guest: your card is kept in this browser.</span>
+              <>
+                <span>Guest: your card is kept in this browser.</span>
+                <button className="ac-btn ac-btn-ghost ac-btn-sm" onClick={props.onSignOut} title="Back to the welcome page; your guest card stays in this browser">
+                  Log out
+                </button>
+              </>
             )
           ) : (
             <>
@@ -143,22 +156,54 @@ function CardTab({ reader, scan }: Props) {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const filmTimer = useRef<number | undefined>(undefined);
+  const video = useRef<HTMLVideoElement>(null);
+  // the scan film plays over the reader while the card is read; it is skipped for reduced motion
+  const [film, setFilm] = useState<"off" | "on" | "fading">("off");
+  const [filmBroken, setFilmBroken] = useState(false);
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      window.clearTimeout(filmTimer.current);
+    },
+    [],
+  );
 
   const doScan = async () => {
     if (phase === "scanning") return;
     setError(null);
     setPhase("scanning");
     const started = performance.now();
+    const still = filmBroken || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    let playing = false;
+    if (!still && video.current) {
+      const v = video.current;
+      v.currentTime = 0;
+      setFilm("on");
+      playing = await v.play().then(
+        () => true,
+        () => false,
+      );
+      if (!playing) setFilm("off");
+    }
     try {
       const res = await scan();
-      const wait = Math.max(0, 1500 - (performance.now() - started));
+      // let the film reach the moment the reader turns green (about 4.3 s in)
+      const wait = Math.max(0, (playing ? 4300 : 1500) - (performance.now() - started));
       timer.current = window.setTimeout(() => {
         setResult(res);
         setPhase("done");
         beep(true);
+        if (playing) {
+          filmTimer.current = window.setTimeout(() => {
+            setFilm("fading");
+            filmTimer.current = window.setTimeout(() => setFilm("off"), 700);
+          }, 1000);
+        }
       }, wait);
     } catch (e) {
+      setFilm("off");
+      video.current?.pause();
       setPhase("idle");
       beep(false);
       setError(e instanceof Error ? e.message : "The reader couldn't read the card.");
@@ -188,6 +233,20 @@ function CardTab({ reader, scan }: Props) {
           <span className="ac-led" />
           <span className="ac-reader-label">Bibliotech · entrance</span>
         </div>
+        {!filmBroken && (
+          <video
+            ref={video}
+            className={`ac-scan-film is-${film}`}
+            muted
+            playsInline
+            preload="auto"
+            poster="/assets/library/scan-poster.jpg"
+            aria-hidden
+          >
+            <source src="/assets/library/scan.webm" type="video/webm" />
+            <source src="/assets/library/scan.mp4" type="video/mp4" onError={() => setFilmBroken(true)} />
+          </video>
+        )}
       </div>
 
       <div className="ac-scan-status" aria-live="polite">
@@ -285,7 +344,7 @@ function GiftsTab({ reader, buy, night, onNight }: Props) {
   return (
     <div className="ac-gifts">
       <p className="ac-muted">
-        You have <b>✦ {money} XP</b> to spend. Gifts change your reading room.
+        You have <b className="ac-inline-ico"><Icon name="xp" size={18} /> {money} XP</b> to spend. Gifts change your reading room.
       </p>
       {error && (
         <p className="ac-error" role="alert">
@@ -299,7 +358,7 @@ function GiftsTab({ reader, buy, night, onNight }: Props) {
           return (
             <li key={g.id} className={`ac-gift ${owned ? "is-owned" : ""} ${just === g.id ? "is-new" : ""}`}>
               <span className="ac-gift-icon" aria-hidden>
-                {g.icon}
+                <Icon name={g.icon} size={42} />
               </span>
               <div className="ac-gift-text">
                 <strong>{g.name}</strong>
@@ -315,7 +374,8 @@ function GiftsTab({ reader, buy, night, onNight }: Props) {
                 )
               ) : (
                 <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={short > 0 || busy !== null} onClick={() => void purchase(g.id)} title={short > 0 ? `${short} more XP needed` : undefined}>
-                  {busy === g.id ? <span className="ac-spin" aria-hidden /> : null}✦ {g.cost}
+                  {busy === g.id ? <span className="ac-spin" aria-hidden /> : null}
+                  <Icon name="xp" size={16} /> {g.cost}
                 </button>
               )}
             </li>
@@ -352,7 +412,7 @@ function FriendsTab({ reader, onAuth }: Props) {
   if (reader.guest) {
     return (
       <div className="ac-empty">
-        <span aria-hidden>👋</span>
+        <Icon name="wave" size={40} />
         <strong>Friends need an account</strong>
         <p>Sign up to add friends by username or card number, and see each other's streaks.</p>
         {accountsEnabled ? (
@@ -464,7 +524,9 @@ function FriendsTab({ reader, onAuth }: Props) {
                 {f.lastVisit === today() && <em title="Checked in today"> · in today</em>}
               </span>
               <span className="ac-board-level">Lv {levelFor(f.xp).level}</span>
-              <span className="ac-board-streak">🔥 {f.streak}</span>
+              <span className="ac-board-streak">
+                <Icon name="flame" size={16} /> {f.streak}
+              </span>
               {!f.me && (
                 <button className="ac-mini-x" title="Remove friend" aria-label={`Remove ${f.displayName}`} onClick={() => void act(() => account.removeFriend(f.id))}>
                   ×

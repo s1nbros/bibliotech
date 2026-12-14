@@ -3,9 +3,10 @@ import "./library.css";
 import "../account/account.css";
 import type { Book, Mode, Shelf, ShelfView } from "./types";
 import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./topics";
-import { deleteBook, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
+import { deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
+import { Icon } from "../ui/Icon";
 import Welcome from "../account/Welcome";
 import AuthDialog from "../account/AuthDialog";
 import Hub, { type HubTab } from "../account/Hub";
@@ -22,6 +23,7 @@ type Modal =
   | { kind: "name-shelf"; shelfId: string }
   | { kind: "new-shelf" }
   | { kind: "delete-book"; bookId: string }
+  | { kind: "delete-shelf"; shelfId: string }
   | null;
 
 function useFonts() {
@@ -297,6 +299,42 @@ export default function LibraryApp() {
     await focusShelf(shelf.id);
   };
 
+  /**
+   * Takes a bookcase and its books away. The last bookcase in the room moves into
+   * its bay, so the others keep their places, and the room shrinks by one bay.
+   */
+  const removeShelf = async (shelfId: string) => {
+    const scene = sceneRef.current;
+    const list = state.current.shelves;
+    const i = list.findIndex((s) => s.id === shelfId);
+    if (!scene || i < 0) return;
+    const next = list.slice();
+    const gone = next[i];
+    const last = next.pop()!;
+    let moved: Shelf | null = null;
+    if (last.id !== gone.id) {
+      moved = { ...last, order: gone.order };
+      next[i] = moved;
+    }
+    const nextBooks = state.current.books.filter((b) => b.shelfId !== shelfId);
+    setMoving(true);
+    state.current.moving = true;
+    setHover(null);
+    if (state.current.mode.name !== "hall") {
+      setMode({ name: "hall" });
+      await scene.focusHall();
+    }
+    // start shrinking before React re-renders, so this call is the one that animates
+    const shrunk = scene.setShelves(buildViews(next, nextBooks));
+    setShelves(next);
+    setBooks(nextBooks);
+    await deleteShelf(shelfId);
+    if (moved) await saveShelf(moved);
+    await shrunk;
+    setMoving(false);
+    state.current.moving = false;
+  };
+
   const pickShelf = (v: ShelfView) => {
     if (!v.title) setModal({ kind: "name-shelf", shelfId: v.id });
     else void focusShelf(v.id);
@@ -390,18 +428,23 @@ export default function LibraryApp() {
                   onClick={() => setHub("card")}
                   title={scannedToday ? "Checked in today" : "Scan your card to keep the streak"}
                 >
-                  <span aria-hidden>🔥</span>
+                  <Icon name="flame" />
                   {streak}
                   <small className="ac-chip-label">{streak === 1 ? "day" : "days"}</small>
                 </button>
                 <button className="ac-chip" onClick={() => setHub("gifts")} title={`${balance(reader)} XP to spend in the gift shop`}>
-                  <span aria-hidden>✦</span>
+                  <Icon name="xp" />
                   Lv {lvl.level}
                   <small className="ac-chip-label">{reader.xp} XP</small>
                 </button>
                 <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your library card, gifts and friends">
                   <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
                   <span className="ac-chip-label">{reader.guest ? "Guest" : reader.displayName.split(" ")[0]}</span>
+                </button>
+                <button className="ac-chip ac-logout" onClick={() => void logOut()} title="Log out" aria-label="Log out">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4" />
+                  </svg>
                 </button>
               </>
             )}
@@ -412,7 +455,7 @@ export default function LibraryApp() {
       {mode.name === "hall" && ready && !welcome && reader && !scannedToday && !checkinHidden && !hub && (
         <div className="ac-checkin" role="status">
           <span>
-            🎫 You haven't scanned your library card today. <b>Keep your {streak > 0 ? `${streak}-day ` : ""}streak</b>
+            <Icon name="ticket" size={26} /> You haven't scanned your library card today. <b>Keep your {streak > 0 ? `${streak}-day ` : ""}streak</b>
           </span>
           <button className="ac-btn ac-btn-primary ac-btn-sm" onClick={() => setHub("card")}>
             Scan card
@@ -502,6 +545,14 @@ export default function LibraryApp() {
             </button>
             <button className="bt-rename-shelf" onClick={() => setModal({ kind: "rename-shelf", shelfId: currentShelf.id })}>
               Rename shelf
+            </button>
+            <button
+              className="bt-delete-shelf"
+              onClick={() => setModal({ kind: "delete-shelf", shelfId: currentShelf.id })}
+              disabled={moving}
+              title="Delete this bookcase and its books"
+            >
+              Delete
             </button>
           </div>
         </section>
@@ -624,6 +675,10 @@ export default function LibraryApp() {
             setModal(null);
             void addShelf(title);
           }}
+          onDeleteShelf={(shelfId) => {
+            setModal(null);
+            void removeShelf(shelfId);
+          }}
           onDeleteBook={async (bookId) => {
             setModal(null);
             const b = books.find((x) => x.id === bookId);
@@ -649,6 +704,7 @@ function ModalView(props: {
   onNameShelf: (shelfId: string, title: string) => void;
   onAddShelf: (title: string) => void;
   onDeleteBook: (bookId: string) => void;
+  onDeleteShelf: (shelfId: string) => void;
 }) {
   const { modal, books, shelves, onCancel } = props;
   const initial =
@@ -666,6 +722,33 @@ function ModalView(props: {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel]);
+
+  if (modal.kind === "delete-shelf") {
+    const s = shelves.find((x) => x.id === modal.shelfId);
+    const mine = books.filter((b) => b.shelfId === modal.shelfId);
+    const pages = mine.reduce((n, b) => n + b.pages.length, 0);
+    return (
+      <div className="bt-modal-wrap" onClick={onCancel}>
+        <div className="bt-modal" role="dialog" aria-modal onClick={(e) => e.stopPropagation()}>
+          <h2>Delete the “{s?.title || "unnamed"}” bookcase?</h2>
+          <p>
+            {mine.length
+              ? `Its ${mine.length} ${mine.length === 1 ? "book" : "books"} (${pages} ${pages === 1 ? "page" : "pages"}) will be erased for good.`
+              : "It has no books yet."}{" "}
+            The bookcase is taken away and the room gets smaller.
+          </p>
+          <div className="bt-modal-actions">
+            <button className="bt-cancel" onClick={onCancel}>
+              Keep it
+            </button>
+            <button className="bt-confirm-delete" onClick={() => props.onDeleteShelf(modal.shelfId)}>
+              Delete bookcase
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (modal.kind === "delete-book") {
     const b = books.find((x) => x.id === modal.bookId);

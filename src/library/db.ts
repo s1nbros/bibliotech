@@ -86,6 +86,21 @@ export async function deleteBook(id: string) {
   await done(s.delete(id));
 }
 
+/** Removes a bookcase and every book on it, in one go. */
+export async function deleteShelf(id: string) {
+  const db = await open();
+  const tx = db.transaction(["shelves", "books"], "readwrite");
+  tx.objectStore("shelves").delete(id);
+  const books = tx.objectStore("books");
+  const keys = await done(books.index("shelfId").getAllKeys(id));
+  for (const k of keys) books.delete(k);
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
 export const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
