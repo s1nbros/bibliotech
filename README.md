@@ -4,13 +4,15 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 
 - Walk the reading hall: vaulted coffered ceiling, arched windows onto a snowy evening, a Christmas tree, long tables with green banker's lamps.
 - Pick a bookcase: each starts with 8 blank books in different colours. Click one, give it a topic, and its title is stamped on the spine. **Add a book** adds more.
+- **Add a bookcase** and the room grows to fit it; **Delete** a bookcase (with its books) and the room shrinks again. The last bookcase moves into the empty bay so the others keep their places.
 - Opening a book flies it from the shelf to the reading desk and opens it as a real two-page spread with page turning.
 - **Write** your own pages, or **Upload material**: PDF, PowerPoint (.pptx), Word (.docx), images and text are bound in as pages.
 - While writing, a Word-style ribbon gives paragraph styles, fonts and sizes, bold / italic / underline / strikethrough, superscript and subscript, text colour and highlight, lists, indents, alignment, links, tables, pictures and a word count.
 - **Files** in the open book lists every uploaded file with its pages; delete one and all its pages go with it.
-- A welcome page introduces the site, with log in, sign up, or "continue as a guest".
-- **Library card**: scan it once a day at the door to keep a daily streak and earn XP (more for longer streaks, a bonus every 7th day). Spend XP in the gift shop on things that change the room: a library cat, candlelight, gilded spines, a winter night, four more bookcases.
+- A welcome page introduces the site, with log in, sign up, or "continue as a guest". The log-out button (top right, or in the card panel) works for guests too and returns to the welcome page; a guest's card stays in the browser.
+- **Library card**: scan it once a day at the door (a short film of the card going onto the reader plays while it is read) to keep a daily streak and earn XP (more for longer streaks, a bonus every 7th day). Spend XP in the gift shop on things that change the room: a library cat, candlelight, gilded spines, a winter night, four more bookcases.
 - **Friends**: add friends by username or library card number, accept requests, and compare streaks.
+- Icons and the scan film are generated art in `public/assets/icons` and `public/assets/library`; the site uses no emoji.
 - Books and uploads are stored privately in the browser (IndexedDB). Accounts keep the card, streak, XP, gifts and friends online.
 
 ## Run locally

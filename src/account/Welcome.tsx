@@ -2,6 +2,7 @@ import type { Reader } from "./service";
 import { liveStreak } from "./service";
 import { CardFace } from "./LibraryCard";
 import { GIFTS } from "./gifts";
+import { Icon, type IconName } from "../ui/Icon";
 
 type Props = {
   reader: Reader | null;
@@ -14,22 +15,22 @@ type Props = {
 
 const FEATURES = [
   {
-    icon: "📚",
+    icon: "bookcase" as IconName,
     title: "A bookcase for every subject",
     text: "Start in a small reading room. Every subject you add builds another bookcase, and the hall grows around you.",
   },
   {
-    icon: "⇪",
+    icon: "upload" as IconName,
     title: "Upload anything, read it as a book",
     text: "Presentations, PDFs, Word files and photos of worksheets are bound into real pages you can turn.",
   },
   {
-    icon: "✍️",
+    icon: "quill" as IconName,
     title: "Write like in Word",
     text: "Headings, fonts, sizes, bold, colours, lists, tables and pictures, right on the page.",
   },
   {
-    icon: "🎫",
+    icon: "ticket" as IconName,
     title: "Scan in every day",
     text: "Your library card is scanned at the door. Keep a daily streak, earn XP and spend it on gifts for your room.",
   },
@@ -126,13 +127,13 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
             <img src="/assets/library/hero.jpg" alt="The Bibliotech reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
           </div>
           <div className="ac-float ac-float-a">
-            <span>🔥</span> 12-day streak
+            <Icon name="flame" size={22} /> 12-day streak
           </div>
           <div className="ac-float ac-float-b">
-            <span>✦</span> +45 XP today
+            <Icon name="xp" size={22} /> +45 XP today
           </div>
           <div className="ac-float ac-float-c">
-            <span>📗</span> Physics · 8 books
+            <Icon name="book" size={22} /> Physics · 8 books
           </div>
         </div>
       </header>
@@ -144,7 +145,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           {FEATURES.map((f) => (
             <article key={f.title} className="ac-feature">
               <span className="ac-feature-icon" aria-hidden>
-                {f.icon}
+                <Icon name={f.icon} size={64} />
               </span>
               <h3>{f.title}</h3>
               <p>{f.text}</p>
@@ -167,7 +168,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           <ul className="ac-gift-row">
             {GIFTS.map((g) => (
               <li key={g.id} title={g.blurb}>
-                <span aria-hidden>{g.icon}</span>
+                <Icon name={g.icon} size={22} />
                 {g.name}
                 <em>{g.cost} XP</em>
               </li>
@@ -203,7 +204,9 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
               <span className="ac-avatar">{(n as string).slice(0, 1)}</span>
               <span className="ac-board-name">{n}</span>
               <span className="ac-board-level">Lv {l}</span>
-              <span className="ac-board-streak">🔥 {s}</span>
+              <span className="ac-board-streak">
+                <Icon name="flame" size={16} /> {s}
+              </span>
             </div>
           ))}
         </div>

@@ -3,6 +3,7 @@ import type { Book, Page } from "./types";
 import { ACCEPT, PAGE_H, PAGE_W, importFile, sanitizeHtml } from "./importers";
 import { uid } from "./db";
 import Ribbon from "./Ribbon";
+import { Icon } from "../ui/Icon";
 
 /** An uploaded file as the Files panel lists it: its pages, wherever they sit in the book. */
 type Upload = { key: string; name: string; ids: string[]; first: number; last: number; at?: number };
@@ -451,13 +452,13 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
         </div>
         <div className="bt-tools" data-outside="">
           <button className={`bt-pen ${editing ? "is-on" : ""}`} onClick={() => setEditing((e) => !e)}>
-            <span aria-hidden>✒</span> {editing ? "Done writing" : "Write"}
+            <Icon name="quill" size={22} /> {editing ? "Done writing" : "Write"}
           </button>
           <button className="bt-blank-page" onClick={addPage}>
             <span aria-hidden>＋</span> New page
           </button>
           <button className="bt-upload" onClick={() => fileRef.current?.click()} disabled={!!busy}>
-            <span aria-hidden>⇪</span> Upload material
+            <Icon name="upload" size={22} /> Upload material
           </button>
           <input
             ref={fileRef}
