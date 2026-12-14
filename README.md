@@ -5,7 +5,9 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 - Walk the reading hall: vaulted coffered ceiling, arched windows onto a snowy evening, a Christmas tree, long tables with green banker's lamps.
 - Pick a bookcase: each starts with 8 blank books in different colours. Click one, give it a topic, and its title is stamped on the spine. **Add a book** adds more.
 - **Add a bookcase** and the room grows to fit it; **Delete** a bookcase (with its books) and the room shrinks again. The last bookcase moves into the empty bay so the others keep their places.
-- Opening a book flies it from the shelf to the reading desk and opens it as a real two-page spread with page turning.
+- Opening a book flies it from the shelf to the reading desk and opens it as a real two-page spread. Turn pages by dragging or swiping them (the page follows your finger), with the arrows or arrow keys, or leaf through with the slider under the page number.
+- **Zoom**: the − / + buttons, Ctrl + scroll (or pinching a trackpad), pinching with two fingers, or a double click / double tap on the page. Drag to move around a zoomed page; click the percentage, press 0 or Esc to fit the book again.
+- **Draw** on any page with a mouse, a finger or a stylus (Apple Pencil pressure makes lines thicker): pen, highlighter and eraser, five ink colours, three thicknesses, undo (Ctrl+Z) and "Clear" for the pages on show. Once a stylus is used, "Pencil only" lets fingers turn pages and zoom while the pencil draws. Drawings are saved with the book.
 - **Write** your own pages, or **Upload material**: PDF, PowerPoint (.pptx), Word (.docx), images and text are bound in as pages.
 - While writing, a Word-style ribbon gives paragraph styles, fonts and sizes, bold / italic / underline / strikethrough, superscript and subscript, text colour and highlight, lists, indents, alignment, links, tables, pictures and a word count.
 - **Files** in the open book lists every uploaded file with its pages; delete one and all its pages go with it.

@@ -1,8 +1,15 @@
 /** The uploaded file a page came from, so a whole upload can be removed at once. */
 export type PageSource = { id: string; name: string; at?: number };
-export type TextPage = { id: string; kind: "text"; html: string; source?: PageSource };
-export type ImagePage = { id: string; kind: "image"; blob: Blob; caption?: string; source?: PageSource };
-export type SlidePage = {
+/**
+ * A pen or highlighter line drawn on a page. Points are flat x, y, pressure
+ * triples in page units (the page is 520 x 720); sim means the pressure was
+ * made up (mouse or finger) rather than read from a stylus.
+ */
+export type Stroke = { tool: "pen" | "marker"; color: string; size: number; pts: number[]; sim?: boolean };
+type Inked = { ink?: Stroke[] };
+export type TextPage = Inked & { id: string; kind: "text"; html: string; source?: PageSource };
+export type ImagePage = Inked & { id: string; kind: "image"; blob: Blob; caption?: string; source?: PageSource };
+export type SlidePage = Inked & {
   id: string;
   source?: PageSource;
   kind: "slide";
@@ -13,7 +20,7 @@ export type SlidePage = {
 };
 /** Landscape material (slides, landscape PDF pages) laid out like a printed handout: up to two per page, with notes. */
 export type HandoutItem = { blob: Blob; label?: string; notes?: string; aspect?: number };
-export type HandoutPage = { id: string; kind: "handout"; items: HandoutItem[]; source?: PageSource };
+export type HandoutPage = Inked & { id: string; kind: "handout"; items: HandoutItem[]; source?: PageSource };
 export type Page = TextPage | ImagePage | SlidePage | HandoutPage;
 
 export type Book = {
