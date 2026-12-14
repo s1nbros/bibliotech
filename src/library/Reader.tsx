@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import type { Book, Page } from "./types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import type { Book, Page, Stroke } from "./types";
 import { ACCEPT, PAGE_H, PAGE_W, importFile, sanitizeHtml } from "./importers";
 import { uid } from "./db";
 import Ribbon from "./Ribbon";
+import { DEFAULT_INK, InkBar, InkLayer, strokeHit, strokePath, type InkSettings } from "./ink";
 import { Icon } from "../ui/Icon";
 
 /** An uploaded file as the Files panel lists it: its pages, wherever they sit in the book. */
@@ -47,14 +48,53 @@ type Props = {
 };
 
 const FLIP_MS = 760;
+const MAX_ZOOM = 4;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+type Pt = { x: number; y: number; type: string };
+type Gesture =
+  | { kind: "none" }
+  | { kind: "maybe"; id: number; x0: number; y0: number; t0: number; onBook: boolean; tappable: boolean }
+  | { kind: "flip"; id: number; x0: number; dir: "next" | "prev"; lastX: number; lastT: number; v: number }
+  | { kind: "pan"; id: number; x0: number; y0: number; pan0: { x: number; y: number } }
+  | { kind: "pinch"; d0: number; z0: number; mid0: { x: number; y: number }; pan0: { x: number; y: number } }
+  | { kind: "draw"; id: number; svg: SVGSVGElement; pageId: string; stroke: Stroke; path: SVGPathElement }
+  | { kind: "erase"; id: number; svg: SVGSVGElement; pageId: string; erased: Set<number> };
+
+/** Keeps a pointer's events coming to the stage while it moves outside it; harmless if the pointer is already gone. */
+function capture(el: Element, id: number) {
+  try {
+    el.setPointerCapture(id);
+  } catch {
+    /* the pointer ended already */
+  }
+}
+
+const easeInOut = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+function loadInk(): InkSettings {
+  try {
+    return { ...DEFAULT_INK, ...JSON.parse(localStorage.getItem("bt-ink") || "{}"), tool: "pen" };
+  } catch {
+    return DEFAULT_INK;
+  }
+}
 
 export default function Reader({ book, shelfTitle, onSave, onClose, onRename, onDelete }: Props) {
   const [index, setIndex] = useState(0); // spread index (or page index in single mode)
   const [flip, setFlip] = useState<null | "next" | "prev">(null);
   const [editing, setEditing] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [ink, setInk] = useState<InkSettings>(loadInk);
+  const [stylusSeen, setStylusSeen] = useState(false);
+  const [stylusOnly, setStylusOnly] = useState(true);
+  const [undoLen, setUndoLen] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [scale, setScale] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [single, setSingle] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
@@ -65,6 +105,19 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   bookRef.current = book;
   const urls = useRef(new Map<string, string>());
   const saveTimer = useRef<number | undefined>(undefined);
+
+  // the latest values, for pointer handlers and animation frames
+  const live = useRef({ index, count: 0, scale, zoom, pan, single, drawing, editing, ink, stylusOnly, stylusSeen });
+  const flipRef = useRef<null | "next" | "prev">(null);
+  const turnP = useRef(0);
+  const raf = useRef(0);
+  const leafRef = useRef<HTMLDivElement>(null);
+  const shadeRef = useRef<HTMLDivElement>(null);
+  const pointers = useRef(new Map<number, Pt>());
+  const gesture = useRef<Gesture>({ kind: "none" });
+  const gestured = useRef(false);
+  const lastTap = useRef({ t: 0, x: 0, y: 0 });
+  const undoStack = useRef<{ pageId: string; ink?: Stroke[] }[][]>([]);
 
   // Fit the open book into the space between the header and the toolbar.
   const stageRef = useRef<HTMLDivElement>(null);
@@ -95,9 +148,18 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     () => () => {
       urls.current.forEach((u) => URL.revokeObjectURL(u));
       window.clearTimeout(saveTimer.current);
+      cancelAnimationFrame(raf.current);
     },
     [],
   );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("bt-ink", JSON.stringify(ink));
+    } catch {
+      /* private mode */
+    }
+  }, [ink]);
 
   const urlFor = useCallback((key: string, blob?: Blob) => {
     if (!blob) return "";
@@ -120,28 +182,87 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   const per = single ? 1 : 2;
   const count = Math.ceil(vpages.length / per);
   const at = (i: number): VPage | null => (i >= 0 && i < vpages.length ? vpages[i] : null);
+  live.current = { index, count, scale, zoom, pan, single, drawing, editing, ink, stylusOnly, stylusSeen };
 
   useEffect(() => {
     if (index > count - 1) setIndex(Math.max(0, count - 1));
   }, [count, index]);
 
+  /* ------------------------------------------------------------ turning pages */
+
+  // The turning leaf is moved by hand (not by a CSS animation) so it can follow a finger.
+  const applyTurn = useCallback((p: number) => {
+    turnP.current = p;
+    const el = leafRef.current;
+    const dir = flipRef.current;
+    if (!el || !dir) return;
+    let t: string;
+    let o = 1;
+    if (!live.current.single) t = `rotateY(${dir === "next" ? -180 * p : 180 * p}deg)`;
+    else if (dir === "next") {
+      t = `rotateY(${-120 * p}deg)`;
+      o = p > 0.8 ? (1 - p) / 0.2 : 1;
+    } else {
+      t = `rotateY(${-120 * (1 - p)}deg)`;
+      o = p < 0.2 ? p / 0.2 : 1;
+    }
+    el.style.transform = t;
+    el.style.opacity = String(o);
+    if (shadeRef.current) shadeRef.current.style.opacity = String(Math.sin(Math.PI * p));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (flip) applyTurn(turnP.current);
+  }, [flip, applyTurn]);
+
+  const animateTurn = useCallback(
+    (to: number, ms: number) =>
+      new Promise<void>((resolve) => {
+        cancelAnimationFrame(raf.current);
+        const from = turnP.current;
+        const dur = Math.max(90, ms * Math.abs(to - from));
+        const t0 = performance.now();
+        const step = (now: number) => {
+          const k = Math.min(1, (now - t0) / dur);
+          applyTurn(from + (to - from) * easeInOut(k));
+          if (k < 1) raf.current = requestAnimationFrame(step);
+          else resolve();
+        };
+        raf.current = requestAnimationFrame(step);
+      }),
+    [applyTurn],
+  );
+
+  const startTurn = (dir: "next" | "prev") => {
+    flipRef.current = dir;
+    turnP.current = 0;
+    setFlip(dir);
+  };
+  const endTurn = useCallback((done: boolean) => {
+    const dir = flipRef.current;
+    flipRef.current = null;
+    turnP.current = 0;
+    if (done && dir) setIndex((i) => i + (dir === "next" ? 1 : -1));
+    setFlip(null);
+  }, []);
+
+  const canTurn = (dir: "next" | "prev") => {
+    const { index: i, count: n } = live.current;
+    return dir === "next" ? i < n - 1 : i > 0;
+  };
+
   const go = useCallback(
     (dir: "next" | "prev") => {
-      if (flip) return;
-      if (dir === "next" && index >= count - 1) return;
-      if (dir === "prev" && index <= 0) return;
+      if (flipRef.current || !canTurn(dir)) return;
       const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
       if (reduce) {
         setIndex((i) => i + (dir === "next" ? 1 : -1));
         return;
       }
-      setFlip(dir);
-      window.setTimeout(() => {
-        setIndex((i) => i + (dir === "next" ? 1 : -1));
-        setFlip(null);
-      }, FLIP_MS);
+      startTurn(dir);
+      void animateTurn(1, FLIP_MS).then(() => endTurn(true));
     },
-    [flip, index, count],
+    [animateTurn, endTurn],
   );
 
   const jumpToPage = useCallback(
@@ -153,20 +274,74 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     [per],
   );
 
+  /* ------------------------------------------------------------ zoom and pan */
+
+  const clampPan = useCallback((p: { x: number; y: number }, z: number) => {
+    const box = stageRef.current?.getBoundingClientRect();
+    if (!box || z <= 1.001) return { x: 0, y: 0 };
+    const { scale: s, single: one } = live.current;
+    const bw = ((one ? PAGE_W : PAGE_W * 2) + 40) * s * z;
+    const bh = (PAGE_H + 40) * s * z;
+    const mx = Math.max(0, (bw - box.width) / 2 + 60);
+    const my = Math.max(0, (bh - box.height) / 2 + 60);
+    return { x: clamp(p.x, -mx, mx), y: clamp(p.y, -my, my) };
+  }, []);
+
+  const setView = useCallback(
+    (z: number, p: { x: number; y: number }) => {
+      const nz = clamp(z, 1, MAX_ZOOM);
+      const np = clampPan(p, nz);
+      live.current.zoom = nz;
+      live.current.pan = np;
+      setZoom(nz);
+      setPan(np);
+    },
+    [clampPan],
+  );
+
+  /** Zooms by a factor, keeping the point c (relative to the stage centre) where it is. */
+  const zoomAt = useCallback(
+    (factor: number, c = { x: 0, y: 0 }) => {
+      const { zoom: z, pan: p } = live.current;
+      const nz = clamp(z * factor, 1, MAX_ZOOM);
+      const k = nz / z;
+      setView(nz, { x: c.x - (c.x - p.x) * k, y: c.y - (c.y - p.y) * k });
+    },
+    [setView],
+  );
+
+  const fromCentre = (clientX: number, clientY: number) => {
+    const r = stageRef.current!.getBoundingClientRect();
+    return { x: clientX - r.left - r.width / 2, y: clientY - r.top - r.height / 2 };
+  };
+
+  // Ctrl + wheel (and pinching a trackpad) zooms; a plain wheel moves around a zoomed page.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA")) {
-        if (e.key === "Escape") t.blur();
-        return;
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025)), fromCentre(e.clientX, e.clientY));
+      } else if (live.current.zoom > 1.001) {
+        const t = e.target as Element;
+        const scroller = t.closest?.(".bt-page-content.is-editing") as HTMLElement | null;
+        if (scroller && scroller.scrollHeight > scroller.clientHeight) return;
+        e.preventDefault();
+        const p = live.current.pan;
+        setView(live.current.zoom, { x: p.x - e.deltaX, y: p.y - e.deltaY });
       }
-      if (e.key === "ArrowRight") go("next");
-      else if (e.key === "ArrowLeft") go("prev");
-      else if (e.key === "Escape") onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [go, onClose]);
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomAt, setView]);
+
+  // keep the zoomed book in view when the window or the fit changes
+  useEffect(() => {
+    setView(live.current.zoom, live.current.pan);
+  }, [scale, single, setView]);
+
+  /* ------------------------------------------------------------ saving */
 
   const commit = (pages: Page[]) => {
     const next = { ...bookRef.current, pages, updatedAt: Date.now() };
@@ -184,10 +359,61 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     else saveTimer.current = window.setTimeout(write, 500);
   };
 
+  /** Changes the drawing on some pages, remembering what was there so it can be undone. */
+  const setInkOn = (changes: { pageId: string; ink: Stroke[] }[]) => {
+    const byId = new Map(changes.map((c) => [c.pageId, c.ink]));
+    const before: { pageId: string; ink?: Stroke[] }[] = [];
+    const pages = bookRef.current.pages.map((p) => {
+      if (!byId.has(p.id)) return p;
+      before.push({ pageId: p.id, ink: p.ink });
+      const strokes = byId.get(p.id)!;
+      return { ...p, ink: strokes.length ? strokes : undefined };
+    });
+    if (!before.length) return;
+    undoStack.current.push(before);
+    if (undoStack.current.length > 100) undoStack.current.shift();
+    setUndoLen(undoStack.current.length);
+    commit(pages);
+  };
+
+  const undoInk = useCallback(() => {
+    const last = undoStack.current.pop();
+    setUndoLen(undoStack.current.length);
+    if (!last) return;
+    const byId = new Map(last.map((c) => [c.pageId, c.ink]));
+    commit(bookRef.current.pages.map((p) => (byId.has(p.id) ? { ...p, ink: byId.get(p.id) } : p)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) {
+        if (e.key === "Escape") t.blur();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && live.current.drawing) {
+        e.preventDefault();
+        undoInk();
+      } else if (e.key === "ArrowRight") go("next");
+      else if (e.key === "ArrowLeft") go("prev");
+      else if (e.key === "+" || e.key === "=") zoomAt(1.25);
+      else if (e.key === "-" || e.key === "_") zoomAt(1 / 1.25);
+      else if (e.key === "0") setView(1, { x: 0, y: 0 });
+      else if (e.key === "Escape") {
+        if (live.current.zoom > 1.001) setView(1, { x: 0, y: 0 });
+        else onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go, onClose, undoInk, zoomAt, setView]);
+
   const addPage = () => {
     const page: Page = { id: uid(), kind: "text", html: "" };
     const pages = [...bookRef.current.pages, page];
     commit(pages);
+    setDrawing(false);
     setEditing(true);
     jumpToPage(pages.length - 1);
     window.setTimeout(() => {
@@ -233,6 +459,233 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";
     }
+  };
+
+  /* ------------------------------------------------------------ pointer gestures */
+
+  const pagePoint = (svg: SVGSVGElement, e: { clientX: number; clientY: number }) => {
+    const r = svg.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * PAGE_W, y: ((e.clientY - r.top) / r.height) * PAGE_H };
+  };
+
+  const strokesOf = (pageId: string) => bookRef.current.pages.find((p) => p.id === pageId)?.ink ?? [];
+
+  const eraseAt = (g: Extract<Gesture, { kind: "erase" }>, e: { clientX: number; clientY: number }) => {
+    const { x, y } = pagePoint(g.svg, e);
+    strokesOf(g.pageId).forEach((s, i) => {
+      if (g.erased.has(i) || !strokeHit(s, x, y, 9)) return;
+      g.erased.add(i);
+      g.svg.querySelectorAll<SVGPathElement>(`path[data-i="${i}"]`).forEach((el) => (el.style.display = "none"));
+    });
+  };
+
+  /** Stops whatever the pointer was doing: a half-drawn line is dropped, a half-turned page falls back. */
+  const abandon = () => {
+    const g = gesture.current;
+    if (g.kind === "draw") g.path.remove();
+    if (g.kind === "erase") g.svg.querySelectorAll<SVGPathElement>("path[data-i]").forEach((el) => (el.style.display = ""));
+    if (g.kind === "flip") void animateTurn(0, FLIP_MS * 0.6).then(() => endTurn(false));
+    gesture.current = { kind: "none" };
+  };
+
+  const onStagePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
+    if (e.pointerType === "pen" && !live.current.stylusSeen) {
+      live.current.stylusSeen = true;
+      setStylusSeen(true);
+    }
+    const touches = [...pointers.current.values()].filter((p) => p.type === "touch");
+    if (touches.length === 2) {
+      // two fingers: pinch to zoom, whatever the first finger had started
+      abandon();
+      const [a, b] = touches;
+      const mid = fromCentre((a.x + b.x) / 2, (a.y + b.y) / 2);
+      gesture.current = { kind: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: live.current.zoom, mid0: mid, pan0: live.current.pan };
+      gestured.current = true;
+      return;
+    }
+    if (pointers.current.size > 1 || gesture.current.kind !== "none") return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const target = e.target as Element;
+    const st = live.current;
+
+    if (st.drawing && !flipRef.current) {
+      const svg = target.closest(".bt-paper")?.querySelector<SVGSVGElement>("svg.bt-ink[data-ink]");
+      const fingerBlocked = e.pointerType === "touch" && st.stylusSeen && st.stylusOnly;
+      if (svg && !fingerBlocked) {
+        e.preventDefault();
+        capture(e.currentTarget, e.pointerId);
+        const pageId = svg.dataset.ink!;
+        if (st.ink.tool === "eraser") {
+          const g: Extract<Gesture, { kind: "erase" }> = { kind: "erase", id: e.pointerId, svg, pageId, erased: new Set() };
+          gesture.current = g;
+          eraseAt(g, e);
+          return;
+        }
+        const marker = st.ink.tool === "marker";
+        const { x, y } = pagePoint(svg, e);
+        const sim = e.pointerType !== "pen";
+        const stroke: Stroke = {
+          tool: marker ? "marker" : "pen",
+          color: marker ? st.ink.markerColor : st.ink.penColor,
+          size: marker ? st.ink.markerSize : st.ink.penSize,
+          pts: [x, y, sim ? 0.5 : e.pressure || 0.5],
+          sim: sim || undefined,
+        };
+        const path = document.createElementNS(SVG_NS, "path");
+        path.setAttribute("fill", stroke.color);
+        if (marker) {
+          path.setAttribute("opacity", "0.42");
+          path.style.mixBlendMode = "multiply";
+        }
+        path.setAttribute("d", strokePath(stroke, false));
+        svg.querySelector(".bt-ink-live")?.appendChild(path);
+        gesture.current = { kind: "draw", id: e.pointerId, svg, pageId, stroke, path };
+        return;
+      }
+    }
+    if (st.editing && target.closest('[contenteditable="true"]')) return;
+    gesture.current = {
+      kind: "maybe",
+      id: e.pointerId,
+      x0: e.clientX,
+      y0: e.clientY,
+      t0: performance.now(),
+      onBook: !!target.closest(".bt-book"),
+      tappable: !target.closest("button, a, input, select, label, [contenteditable='true']"),
+    };
+  };
+
+  const onStagePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const pt = pointers.current.get(e.pointerId);
+    if (!pt) return;
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const g = gesture.current;
+    const st = live.current;
+    if (g.kind === "pinch") {
+      const touches = [...pointers.current.values()].filter((p) => p.type === "touch");
+      if (touches.length < 2) return;
+      const [a, b] = touches;
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = fromCentre((a.x + b.x) / 2, (a.y + b.y) / 2);
+      const nz = clamp((g.z0 * d) / g.d0, 1, MAX_ZOOM);
+      const k = nz / g.z0;
+      setView(nz, { x: mid.x - (g.mid0.x - g.pan0.x) * k, y: mid.y - (g.mid0.y - g.pan0.y) * k });
+      return;
+    }
+    if (e.pointerId !== (g as { id?: number }).id) return;
+    if (g.kind === "draw") {
+      const evs = e.nativeEvent.getCoalescedEvents?.() ?? [];
+      for (const ev of evs.length ? evs : [e.nativeEvent]) {
+        const p = pagePoint(g.svg, ev);
+        g.stroke.pts.push(p.x, p.y, g.stroke.sim ? 0.5 : ev.pressure || 0.5);
+      }
+      g.path.setAttribute("d", strokePath(g.stroke, false));
+      return;
+    }
+    if (g.kind === "erase") {
+      eraseAt(g, e);
+      return;
+    }
+    if (g.kind === "maybe") {
+      const dx = e.clientX - g.x0;
+      const dy = e.clientY - g.y0;
+      if (st.zoom > 1.001) {
+        if (Math.hypot(dx, dy) > 6) {
+          capture(e.currentTarget, e.pointerId);
+          gesture.current = { kind: "pan", id: g.id, x0: g.x0, y0: g.y0, pan0: st.pan };
+          gestured.current = true;
+        }
+        return;
+      }
+      if (g.onBook && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2 && !flipRef.current) {
+        const dir = dx < 0 ? "next" : "prev";
+        if (!canTurn(dir)) {
+          gesture.current = { kind: "none" };
+          return;
+        }
+        capture(e.currentTarget, e.pointerId);
+        window.getSelection()?.removeAllRanges();
+        startTurn(dir);
+        gesture.current = { kind: "flip", id: g.id, x0: g.x0, dir, lastX: e.clientX, lastT: performance.now(), v: 0 };
+        gestured.current = true;
+      } else if (Math.abs(dy) > 14) gesture.current = { kind: "none" };
+      return;
+    }
+    if (g.kind === "flip") {
+      const dx = e.clientX - g.x0;
+      const pagePx = PAGE_W * st.scale * st.zoom;
+      const span = pagePx * (st.single ? 1.1 : 1.6);
+      const p = clamp((g.dir === "next" ? -dx : dx) / span, 0, 1);
+      cancelAnimationFrame(raf.current);
+      applyTurn(p);
+      const now = performance.now();
+      const dt = Math.max(1, now - g.lastT);
+      g.v = 0.7 * g.v + 0.3 * ((e.clientX - g.lastX) / dt);
+      g.lastX = e.clientX;
+      g.lastT = now;
+      return;
+    }
+    if (g.kind === "pan") {
+      setView(st.zoom, { x: g.pan0.x + e.clientX - g.x0, y: g.pan0.y + e.clientY - g.y0 });
+    }
+  };
+
+  const onStagePointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const cancelled = e.type === "pointercancel";
+    pointers.current.delete(e.pointerId);
+    const g = gesture.current;
+    if (g.kind === "pinch") {
+      if (pointers.current.size === 0) {
+        gesture.current = { kind: "none" };
+        if (live.current.zoom < 1.05) setView(1, { x: 0, y: 0 });
+      }
+      return;
+    }
+    if (e.pointerId !== (g as { id?: number }).id) return;
+    gesture.current = { kind: "none" };
+    if (g.kind === "draw") {
+      if (cancelled) {
+        g.path.remove();
+        return;
+      }
+      const path = g.path;
+      path.setAttribute("d", strokePath(g.stroke, true));
+      setInkOn([{ pageId: g.pageId, ink: [...strokesOf(g.pageId), g.stroke] }]);
+      requestAnimationFrame(() => requestAnimationFrame(() => path.remove()));
+      return;
+    }
+    if (g.kind === "erase") {
+      if (g.erased.size && !cancelled) {
+        const keep = strokesOf(g.pageId).filter((_, i) => !g.erased.has(i));
+        setInkOn([{ pageId: g.pageId, ink: keep }]);
+      } else g.svg.querySelectorAll<SVGPathElement>("path[data-i]").forEach((el) => (el.style.display = ""));
+      return;
+    }
+    if (g.kind === "flip") {
+      const p = turnP.current;
+      const flick = g.dir === "next" ? -g.v : g.v;
+      const done = !cancelled && (p > 0.33 || (flick > 0.45 && p > 0.05));
+      void animateTurn(done ? 1 : 0, FLIP_MS * (done ? 0.8 : 0.6)).then(() => endTurn(done));
+      return;
+    }
+    if (g.kind === "maybe" && !cancelled && g.onBook && g.tappable && !live.current.drawing) {
+      // a double tap (or double click) on the book zooms in there, or back out
+      const now = performance.now();
+      const near = Math.hypot(e.clientX - lastTap.current.x, e.clientY - lastTap.current.y) < 30;
+      if (now - g.t0 < 300 && now - lastTap.current.t < 320 && near) {
+        lastTap.current.t = 0;
+        if (live.current.zoom > 1.001) setView(1, { x: 0, y: 0 });
+        else zoomAt(2.2, fromCentre(e.clientX, e.clientY));
+      } else lastTap.current = { t: now, x: e.clientX, y: e.clientY };
+    }
+  };
+
+  const toggleDrawing = () => {
+    setDrawing((d) => !d);
+    setEditing(false);
+    (document.activeElement as HTMLElement | null)?.blur?.();
   };
 
   const renderPage = (vp: VPage | null, interactive: boolean, side: "left" | "right"): ReactNode => {
@@ -283,12 +736,18 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     }
   }
 
+  // the pages on show, for "clear pages"
+  const shownPages = (single ? [at(index)] : [at(index * 2), at(index * 2 + 1)]).filter(
+    (v): v is Extract<VPage, { kind: "page" }> => v?.kind === "page",
+  );
+  const shownInk = shownPages.some((v) => v.page.ink?.length);
+
   const pageLabel = (() => {
     if (single) {
       const vp = at(index);
       return vp?.kind === "page" ? `Page ${vp.number} of ${book.pages.length}` : vp?.kind === "title" ? "Title page" : "End";
     }
-    const nums = [at(index * 2), at(index * 2 + 1)].filter((v): v is Extract<VPage, { kind: "page" }> => v?.kind === "page").map((v) => v.number);
+    const nums = shownPages.map((v) => v.number);
     if (!nums.length) return index === 0 ? "Title page" : "End of the book";
     return `${nums.length === 2 ? `Pages ${nums[0]}–${nums[1]}` : `Page ${nums[0]}`} of ${book.pages.length}`;
   })();
@@ -301,18 +760,30 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     downOutside.current = isOutside(e.target);
   };
   const onRootClick = (e: MouseEvent) => {
-    if (downOutside.current && isOutside(e.target) && !busy && !flip) onClose();
+    if (downOutside.current && isOutside(e.target) && !busy && !flip && zoom <= 1.001) onClose();
     downOutside.current = false;
   };
   const w = single ? PAGE_W : PAGE_W * 2;
+  const zoomed = zoom > 1.001;
 
   return (
     <div
-      className={`bt-reader ${editing ? "has-ribbon" : ""}`}
+      className={`bt-reader ${editing || drawing ? "has-ribbon" : ""} ${drawing ? "is-drawing" : ""} ${zoomed ? "is-zoomed" : ""}`}
       role="dialog"
       aria-label={`Reading ${book.title}`}
       data-outside=""
+      onPointerDownCapture={() => {
+        gestured.current = false;
+      }}
       onPointerDown={onRootPointerDown}
+      onClickCapture={(e) => {
+        // a drag (turning a page, moving a zoomed page) ends without a click
+        if (gestured.current) {
+          gestured.current = false;
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      }}
       onClick={onRootClick}
     >
       <header className="bt-reader-head" data-outside="">
@@ -393,11 +864,29 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
       </header>
 
       {editing && <Ribbon />}
+      {drawing && (
+        <InkBar
+          ink={ink}
+          onChange={setInk}
+          canUndo={undoLen > 0}
+          onUndo={undoInk}
+          canClear={shownInk}
+          onClearPage={() => setInkOn(shownPages.map((v) => ({ pageId: v.page.id, ink: [] })))}
+          stylusOnly={stylusOnly}
+          onStylusOnly={setStylusOnly}
+          stylusSeen={stylusSeen}
+        />
+      )}
 
       <div
         ref={stageRef}
         className={`bt-book-stage ${dragOver ? "is-drop" : ""}`}
         data-outside=""
+        style={{ touchAction: editing ? "pan-x pan-y" : "none" }}
+        onPointerDown={onStagePointerDown}
+        onPointerMove={onStagePointerMove}
+        onPointerUp={onStagePointerUp}
+        onPointerCancel={onStagePointerUp}
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);
@@ -409,7 +898,11 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           void upload(e.dataTransfer.files);
         }}
       >
-        <div className="bt-book-scale" style={{ transform: `translate(-50%, -50%) scale(${scale})` }} data-outside="">
+        <div
+          className="bt-book-scale"
+          style={{ transform: `translate(-50%, -50%) translate(${pan.x}px, ${pan.y}px) scale(${scale * zoom})` }}
+          data-outside=""
+        >
           <div className={`bt-book ${single ? "is-single" : ""}`} style={{ ...coverStyle, width: w + 40, height: PAGE_H + 40 }}>
             <div className="bt-cover" />
             <div className="bt-pages" style={{ width: w, height: PAGE_H }}>
@@ -417,16 +910,16 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
               {renderPage(staticRight, !flip, "right")}
               {!single && <div className="bt-gutter" />}
               {flip && (
-                <div className={`bt-leaf bt-leaf-${flip} ${single ? "is-single" : ""}`} style={{ animationDuration: `${FLIP_MS}ms` }}>
+                <div ref={leafRef} className={`bt-leaf bt-leaf-${flip} ${single ? "is-single" : ""}`}>
                   <div className="bt-face bt-front">{renderPage(leafFront, false, flip === "next" ? "right" : single ? "right" : "left")}</div>
                   {!single && <div className="bt-face bt-verso">{renderPage(leafBack, false, flip === "next" ? "left" : "right")}</div>}
-                  <div className="bt-leaf-shade" />
+                  <div ref={shadeRef} className="bt-leaf-shade" />
                 </div>
               )}
-              {index > 0 && !flip && (
+              {index > 0 && !flip && !drawing && (
                 <button className="bt-corner bt-corner-left" aria-label="Previous page" onClick={() => go("prev")} />
               )}
-              {index < count - 1 && !flip && (
+              {index < count - 1 && !flip && !drawing && (
                 <button className="bt-corner bt-corner-right" aria-label="Next page" onClick={() => go("next")} />
               )}
               {busy && (
@@ -445,14 +938,58 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           <button className="bt-turn" onClick={() => go("prev")} disabled={index === 0 || !!flip} aria-label="Previous page">
             ‹
           </button>
-          <span className="bt-page-label">{pageLabel}</span>
+          <div className="bt-page-where">
+            <span className="bt-page-label">{pageLabel}</span>
+            {count > 2 && (
+              <input
+                className="bt-scrub"
+                type="range"
+                min={0}
+                max={count - 1}
+                value={index}
+                disabled={!!flip}
+                aria-label="Leaf through the book"
+                onChange={(e) => setIndex(Number(e.target.value))}
+                style={{ ["--fill" as string]: `${(index / Math.max(1, count - 1)) * 100}%` }}
+              />
+            )}
+          </div>
           <button className="bt-turn" onClick={() => go("next")} disabled={index >= count - 1 || !!flip} aria-label="Next page">
             ›
           </button>
         </div>
+        <div className="bt-zoom" role="group" aria-label="Zoom" data-outside="">
+          <button className="bt-turn bt-zoom-btn" onClick={() => zoomAt(1 / 1.25)} disabled={!zoomed} aria-label="Zoom out" title="Zoom out (−)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <path d="M6 12h12" />
+            </svg>
+          </button>
+          <button className="bt-zoom-val" onClick={() => setView(1, { x: 0, y: 0 })} title="Fit the book (0)" disabled={!zoomed}>
+            {Math.round(zoom * 100)}%
+          </button>
+          <button className="bt-turn bt-zoom-btn" onClick={() => zoomAt(1.25)} disabled={zoom >= MAX_ZOOM} aria-label="Zoom in" title="Zoom in (+)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <path d="M6 12h12M12 6v12" />
+            </svg>
+          </button>
+        </div>
         <div className="bt-tools" data-outside="">
-          <button className={`bt-pen ${editing ? "is-on" : ""}`} onClick={() => setEditing((e) => !e)}>
+          <button
+            className={`bt-pen ${editing ? "is-on" : ""}`}
+            onClick={() => {
+              setDrawing(false);
+              setEditing((e) => !e);
+            }}
+          >
             <Icon name="quill" size={22} /> {editing ? "Done writing" : "Write"}
+          </button>
+          <button className={`bt-pen bt-draw ${drawing ? "is-on" : ""}`} onClick={toggleDrawing} title="Draw and highlight with a mouse, finger or stylus">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M4 20l4-1 11-11-3-3L5 16l-1 4z" />
+              <path d="M14 7l3 3" />
+              <path d="M13 21c2-1.5 4-1.5 7 0" opacity=".6" />
+            </svg>
+            {drawing ? "Done drawing" : "Draw"}
           </button>
           <button className="bt-blank-page" onClick={addPage}>
             <span aria-hidden>＋</span> New page
@@ -586,6 +1123,7 @@ function PageBody(props: {
       {remove}
       {body}
       <span className="bt-folio">{vp.number}</span>
+      <InkLayer pageId={interactive ? p.id : undefined} strokes={p.ink} />
     </>
   );
 }
