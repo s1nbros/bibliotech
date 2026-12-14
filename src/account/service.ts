@@ -1,0 +1,304 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { GIFTS, addDays, today, visitXp, type GiftId } from "./gifts";
+
+/* ------------------------------------------------------------------ */
+/* Readers, library cards, streaks and friends.                        */
+/*                                                                     */
+/* With a Supabase project configured (VITE_SUPABASE_URL and           */
+/* VITE_SUPABASE_ANON_KEY), readers sign up and their card, streak,    */
+/* XP, gifts and friends live online. Without one, or before signing   */
+/* in, a guest card is kept in this browser.                           */
+/* ------------------------------------------------------------------ */
+
+export type Reader = {
+  id: string;
+  guest: boolean;
+  username: string;
+  displayName: string;
+  email?: string;
+  cardNo: string;
+  xp: number;
+  spent: number;
+  streak: number;
+  bestStreak: number;
+  lastVisit: string | null;
+  gifts: GiftId[];
+  /** Days checked in, most recent first (the last ten weeks or so). */
+  visits: string[];
+  joined: string;
+};
+
+export type Friend = {
+  id: string;
+  username: string;
+  displayName: string;
+  cardNo: string;
+  xp: number;
+  streak: number;
+  bestStreak: number;
+  lastVisit: string | null;
+  status: "friend" | "incoming" | "outgoing";
+};
+
+export type ScanResult = { already: boolean; gained: number; streak: number };
+
+const URL_ = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
+const KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+
+/** Whether accounts are switched on for this site. */
+export const accountsEnabled = Boolean(URL_ && KEY);
+
+let client: Promise<SupabaseClient> | null = null;
+/** The Supabase client, loaded only when accounts are switched on (it is a large download). */
+function sb() {
+  if (!accountsEnabled) return Promise.reject(new Error("Accounts aren't switched on for this site yet."));
+  client ??= import("@supabase/supabase-js").then(({ createClient }) =>
+    createClient(URL_!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } }),
+  );
+  return client;
+}
+
+/** A streak only counts while it is unbroken: the last visit was today or yesterday. */
+export function liveStreak(r: { streak: number; lastVisit: string | null }) {
+  if (!r.lastVisit) return 0;
+  return r.lastVisit >= addDays(today(), -1) ? r.streak : 0;
+}
+
+export function balance(r: Reader) {
+  return r.xp - r.spent;
+}
+
+/** Postgres and auth errors, in words a reader can act on. */
+function friendly(e: unknown): Error {
+  const msg = (e as { message?: string })?.message ?? String(e);
+  if (/invalid login credentials/i.test(msg)) return new Error("That email and password don't match an account.");
+  if (/email not confirmed/i.test(msg)) return new Error("Confirm your email first: we sent you a link.");
+  if (/already registered/i.test(msg)) return new Error("There is already an account with that email. Log in instead.");
+  if (/password should be at least/i.test(msg)) return new Error("The password needs at least 6 characters.");
+  if (/rate limit/i.test(msg)) return new Error("Too many tries. Wait a minute and try again.");
+  if (/failed to fetch|network/i.test(msg)) return new Error("Can't reach the library's server. Check your connection.");
+  return new Error(msg.replace(/^.*?exception:\s*/i, ""));
+}
+
+/* ------------------------------------------------------------------ */
+/* Guest card, kept in this browser                                    */
+/* ------------------------------------------------------------------ */
+
+const GUEST_KEY = "bt-guest-card";
+
+function newCardNo() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const part = () => Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+  return `BT-${part()}-${part()}`;
+}
+
+function loadGuest(): Reader {
+  try {
+    const raw = localStorage.getItem(GUEST_KEY);
+    if (raw) return { ...(JSON.parse(raw) as Reader), guest: true };
+  } catch {
+    /* private mode or a damaged record: start a fresh card */
+  }
+  const g: Reader = {
+    id: "guest",
+    guest: true,
+    username: "guest",
+    displayName: "Guest reader",
+    cardNo: newCardNo(),
+    xp: 0,
+    spent: 0,
+    streak: 0,
+    bestStreak: 0,
+    lastVisit: null,
+    gifts: [],
+    visits: [],
+    joined: today(),
+  };
+  saveGuest(g);
+  return g;
+}
+
+function saveGuest(g: Reader) {
+  try {
+    localStorage.setItem(GUEST_KEY, JSON.stringify(g));
+  } catch {
+    /* nothing to be done in private mode */
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The service                                                         */
+/* ------------------------------------------------------------------ */
+
+async function onlineReader(): Promise<Reader | null> {
+  const { data } = await (await sb()).auth.getSession();
+  const user = data.session?.user;
+  if (!user) return null;
+  const since = addDays(today(), -84);
+  const [p, g, v] = await Promise.all([
+    (await sb()).from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    (await sb()).from("gifts").select("gift").eq("user_id", user.id),
+    (await sb()).from("visits").select("day").eq("user_id", user.id).gte("day", since).order("day", { ascending: false }),
+  ]);
+  if (p.error) throw friendly(p.error);
+  const row = p.data as Record<string, unknown> | null;
+  if (!row) return null;
+  return {
+    id: user.id,
+    guest: false,
+    email: user.email,
+    username: row.username as string,
+    displayName: (row.display_name as string) || (row.username as string),
+    cardNo: row.card_no as string,
+    xp: row.xp as number,
+    spent: row.spent as number,
+    streak: row.streak as number,
+    bestStreak: row.best_streak as number,
+    lastVisit: (row.last_visit as string | null) ?? null,
+    gifts: ((g.data ?? []) as { gift: GiftId }[]).map((x) => x.gift),
+    visits: ((v.data ?? []) as { day: string }[]).map((x) => x.day),
+    joined: String(row.created_at ?? "").slice(0, 10),
+  };
+}
+
+export const account = {
+  /** The signed-in reader, or this browser's guest card. */
+  async reader(): Promise<Reader> {
+    if (accountsEnabled) {
+      try {
+        const r = await onlineReader();
+        if (r) return r;
+      } catch (e) {
+        console.warn("Could not load the account", e);
+      }
+    }
+    return loadGuest();
+  },
+
+  onAuthChange(cb: () => void) {
+    if (!accountsEnabled) return () => undefined;
+    let stop = false;
+    let unsubscribe = () => undefined as void;
+    void sb().then((c) => {
+      if (stop) return;
+      const { data } = c.auth.onAuthStateChange((event) => {
+        if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") cb();
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
+    });
+    return () => {
+      stop = true;
+      unsubscribe();
+    };
+  },
+
+  async usernameFree(username: string) {
+    const { data, error } = await (await sb()).rpc("username_available", { p_username: username });
+    if (error) throw friendly(error);
+    return Boolean(data);
+  },
+
+  /** Returns true when the account is ready, false when it waits for the email to be confirmed. */
+  async signUp(email: string, password: string, username: string, displayName: string) {
+    const u = username.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(u)) throw new Error("Usernames are 3–20 letters, numbers or underscores.");
+    if (!(await account.usernameFree(u))) throw new Error("That username is taken. Try another.");
+    const { data, error } = await (await sb()).auth.signUp({
+      email: email.trim(),
+      password,
+      options: { data: { username: u, display_name: displayName.trim() || u }, emailRedirectTo: window.location.origin },
+    });
+    if (error) throw friendly(error);
+    return Boolean(data.session);
+  },
+
+  async signIn(email: string, password: string) {
+    const { error } = await (await sb()).auth.signInWithPassword({ email: email.trim(), password });
+    if (error) throw friendly(error);
+  },
+
+  async signOut() {
+    if (accountsEnabled) await (await sb()).auth.signOut();
+  },
+
+  async scan(r: Reader): Promise<ScanResult> {
+    const day = today();
+    if (!r.guest) {
+      const { data, error } = await (await sb()).rpc("scan_ticket", { p_today: day });
+      if (error) throw friendly(error);
+      return data as ScanResult;
+    }
+    const g = loadGuest();
+    if (g.lastVisit && g.lastVisit >= day) return { already: true, gained: 0, streak: g.streak };
+    const streak = g.lastVisit === addDays(day, -1) ? g.streak + 1 : 1;
+    const gained = visitXp(streak, g.lastVisit === null);
+    const next: Reader = {
+      ...g,
+      streak,
+      bestStreak: Math.max(g.bestStreak, streak),
+      lastVisit: day,
+      xp: g.xp + gained,
+      visits: [day, ...g.visits].slice(0, 120),
+    };
+    saveGuest(next);
+    return { already: false, gained, streak };
+  },
+
+  async buy(r: Reader, gift: GiftId) {
+    const item = GIFTS.find((x) => x.id === gift);
+    if (!item) throw new Error("There is no such gift.");
+    if (!r.guest) {
+      const { error } = await (await sb()).rpc("buy_gift", { p_gift: gift });
+      if (error) throw friendly(error);
+      return;
+    }
+    const g = loadGuest();
+    if (g.gifts.includes(gift)) throw new Error("You already have this gift.");
+    if (g.xp - g.spent < item.cost) throw new Error("Not enough XP yet.");
+    saveGuest({ ...g, spent: g.spent + item.cost, gifts: [...g.gifts, gift] });
+  },
+
+  async setDisplayName(r: Reader, name: string) {
+    const n = name.trim().slice(0, 40);
+    if (!n) return;
+    if (r.guest) {
+      saveGuest({ ...loadGuest(), displayName: n });
+      return;
+    }
+    const { error } = await (await sb()).rpc("set_display_name", { p_name: n });
+    if (error) throw friendly(error);
+  },
+
+  async friends(): Promise<Friend[]> {
+    const { data, error } = await (await sb()).rpc("my_friends");
+    if (error) throw friendly(error);
+    return ((data ?? []) as Record<string, unknown>[]).map((f) => ({
+      id: f.id as string,
+      username: f.username as string,
+      displayName: (f.display_name as string) || (f.username as string),
+      cardNo: f.card_no as string,
+      xp: f.xp as number,
+      streak: f.streak as number,
+      bestStreak: f.best_streak as number,
+      lastVisit: (f.last_visit as string | null) ?? null,
+      status: f.status as Friend["status"],
+    }));
+  },
+
+  /** By username or library card number. Resolves to "sent" or "friends". */
+  async requestFriend(handle: string): Promise<"sent" | "friends"> {
+    const { data, error } = await (await sb()).rpc("request_friend", { p_handle: handle.trim() });
+    if (error) throw friendly(error);
+    return data as "sent" | "friends";
+  },
+
+  async respondFriend(id: string, accept: boolean) {
+    const { error } = await (await sb()).rpc("respond_friend", { p_other: id, p_accept: accept });
+    if (error) throw friendly(error);
+  },
+
+  async removeFriend(id: string) {
+    const { error } = await (await sb()).rpc("remove_friend", { p_other: id });
+    if (error) throw friendly(error);
+  },
+};

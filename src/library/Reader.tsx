@@ -2,6 +2,33 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, typ
 import type { Book, Page } from "./types";
 import { ACCEPT, PAGE_H, PAGE_W, importFile, sanitizeHtml } from "./importers";
 import { uid } from "./db";
+import Ribbon from "./Ribbon";
+
+/** An uploaded file as the Files panel lists it: its pages, wherever they sit in the book. */
+type Upload = { key: string; name: string; ids: string[]; first: number; last: number; at?: number };
+
+function uploadsOf(pages: Page[]): Upload[] {
+  const out = new Map<string, Upload>();
+  let run: Upload | null = null;
+  pages.forEach((p, i) => {
+    if (p.source) {
+      run = null;
+      const u = out.get(p.source.id) ?? { key: p.source.id, name: p.source.name, ids: [], first: i, last: i, at: p.source.at };
+      u.ids.push(p.id);
+      u.last = i;
+      out.set(u.key, u);
+    } else if (p.kind !== "text") {
+      // pages uploaded before files were remembered: a run of them counts as one upload
+      if (!run) {
+        run = { key: `old:${p.id}`, name: "", ids: [], first: i, last: i };
+        out.set(run.key, run);
+      }
+      run.ids.push(p.id);
+      run.last = i;
+    } else run = null;
+  });
+  return [...out.values()].map((u) => (u.name ? u : { ...u, name: `Uploaded pages ${u.first + 1}–${u.last + 1}` }));
+}
 
 type VPage =
   | { kind: "title" }
@@ -29,6 +56,8 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   const [scale, setScale] = useState(1);
   const [single, setSingle] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [confirmFile, setConfirmFile] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const downOutside = useRef(false);
   const bookRef = useRef(book);
@@ -170,6 +199,21 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     commit(bookRef.current.pages.filter((p) => p.id !== id));
   };
 
+  const uploads = useMemo(() => uploadsOf(book.pages), [book.pages]);
+  const removeUpload = (u: Upload) => {
+    const gone = new Set(u.ids);
+    commit(bookRef.current.pages.filter((p) => !gone.has(p.id)));
+    gone.forEach((id) => {
+      for (const [k, url] of urls.current) {
+        if (k === id || k.startsWith(`${id}:`)) {
+          URL.revokeObjectURL(url);
+          urls.current.delete(k);
+        }
+      }
+    });
+    setConfirmFile(null);
+  };
+
   const upload = async (files: FileList | File[] | null) => {
     if (!files || !files.length) return;
     setError(null);
@@ -177,7 +221,8 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     try {
       for (const f of Array.from(files)) {
         setBusy(`Opening ${f.name}…`);
-        const pages = await importFile(f, (m) => setBusy(m));
+        const source = { id: uid(), name: f.name, at: Date.now() };
+        const pages = (await importFile(f, (m) => setBusy(m))).map((p) => ({ ...p, source }));
         commit([...bookRef.current.pages, ...pages]);
       }
       jumpToPage(firstNew);
@@ -262,7 +307,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
 
   return (
     <div
-      className="bt-reader"
+      className={`bt-reader ${editing ? "has-ribbon" : ""}`}
       role="dialog"
       aria-label={`Reading ${book.title}`}
       data-outside=""
@@ -278,6 +323,65 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           <h2>{book.title}</h2>
         </div>
         <div className="bt-reader-meta">
+          <div className="bt-files-wrap">
+            <button
+              className={`bt-linkish ${filesOpen ? "is-on" : ""}`}
+              onClick={() => {
+                setFilesOpen((o) => !o);
+                setConfirmFile(null);
+              }}
+              aria-expanded={filesOpen}
+            >
+              Files{uploads.length ? ` (${uploads.length})` : ""}
+            </button>
+            {filesOpen && (
+              <div className="bt-files" role="dialog" aria-label="Uploaded files">
+                <header>
+                  <strong>Uploaded files</strong>
+                  <button className="ac-x" onClick={() => setFilesOpen(false)} aria-label="Close">
+                    ×
+                  </button>
+                </header>
+                {uploads.length === 0 ? (
+                  <p className="bt-files-empty">Nothing uploaded to this book yet. Files you upload are listed here, so you can remove them again.</p>
+                ) : (
+                  <ul>
+                    {uploads.map((u) => (
+                      <li key={u.key} className={confirmFile === u.key ? "is-confirm" : ""}>
+                        <span className="bt-file-ico" aria-hidden>
+                          {fileIcon(u.name)}
+                        </span>
+                        <button className="bt-file-main" onClick={() => jumpToPage(u.first)} title="Go to its first page">
+                          <span className="bt-file-name">{u.name}</span>
+                          <span className="bt-file-meta">
+                            {u.ids.length} {u.ids.length === 1 ? "page" : "pages"} · p. {u.first + 1}
+                            {u.last > u.first ? `–${u.last + 1}` : ""}
+                            {u.at ? ` · ${new Date(u.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}
+                          </span>
+                        </button>
+                        {confirmFile === u.key ? (
+                          <span className="bt-file-confirm">
+                            <button className="ac-btn ac-btn-ghost ac-btn-sm" onClick={() => setConfirmFile(null)}>
+                              Keep
+                            </button>
+                            <button className="ac-btn ac-btn-danger ac-btn-sm" onClick={() => removeUpload(u)}>
+                              Delete {u.ids.length} {u.ids.length === 1 ? "page" : "pages"}
+                            </button>
+                          </span>
+                        ) : (
+                          <button className="bt-file-del" onClick={() => setConfirmFile(u.key)} aria-label={`Delete ${u.name}`} title="Delete this file">
+                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+                              <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+                            </svg>
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
           <button className="bt-linkish" onClick={onRename}>
             Rename
           </button>
@@ -286,6 +390,8 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           </button>
         </div>
       </header>
+
+      {editing && <Ribbon />}
 
       <div
         ref={stageRef}
@@ -508,13 +614,25 @@ function EditableText({
       contentEditable={editing}
       suppressContentEditableWarning
       data-placeholder="Start writing…"
-      onInput={(e) => onEdit(id, sanitizeHtml((e.target as HTMLDivElement).innerHTML))}
-      onBlur={(e) => onEdit(id, sanitizeHtml((e.target as HTMLDivElement).innerHTML), true)}
+      onInput={(e) => onEdit(id, sanitizeHtml((e.currentTarget as HTMLDivElement).innerHTML, true))}
+      onBlur={(e) => onEdit(id, sanitizeHtml((e.currentTarget as HTMLDivElement).innerHTML, true), true)}
       onPaste={(e) => {
         e.preventDefault();
-        const text = e.clipboardData.getData("text/plain");
-        document.execCommand("insertText", false, text);
+        // keep the formatting of text copied from Word or the web, without anything that could run
+        const html = e.clipboardData.getData("text/html");
+        if (html) document.execCommand("insertHTML", false, sanitizeHtml(html.replace(/<!--[\s\S]*?-->/g, ""), true));
+        else document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
       }}
     />
   );
+}
+
+function fileIcon(name: string) {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "pdf") return "PDF";
+  if (ext === "pptx" || ext === "ppt") return "PPT";
+  if (ext === "docx" || ext === "doc") return "DOC";
+  if (["png", "jpg", "jpeg", "gif", "webp", "heic"].includes(ext)) return "IMG";
+  if (["txt", "md"].includes(ext)) return "TXT";
+  return "FILE";
 }

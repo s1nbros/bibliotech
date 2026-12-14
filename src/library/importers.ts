@@ -16,14 +16,58 @@ const ALLOWED_TAGS = new Set([
   "SUB", "SUP", "SPAN", "DIV", "FIGURE", "FIGCAPTION",
 ]);
 
-/** Keeps formatting, drops anything that could run code. */
-export function sanitizeHtml(html: string): string {
+/** Inline styles the page editor may keep (fonts, sizes, colours, alignment, indents). */
+const RICH_STYLES = new Set([
+  "color", "background-color", "font-family", "font-size", "font-weight", "font-style",
+  "text-decoration", "text-decoration-line", "text-align", "margin-left", "padding-left",
+  "vertical-align", "width",
+]);
+const FONT_SIZES = ["", "11px", "13px", "16px", "19px", "24px", "32px", "48px"];
+
+function cleanStyle(style: string): string {
+  const out: string[] = [];
+  for (const decl of style.split(";")) {
+    const i = decl.indexOf(":");
+    if (i < 0) continue;
+    const prop = decl.slice(0, i).trim().toLowerCase();
+    const val = decl.slice(i + 1).trim();
+    if (!RICH_STYLES.has(prop) || !val) continue;
+    // no urls, expressions, escapes or anything that could load or run something
+    if (/url\(|expression|javascript:|[\\<>{}]|@import/i.test(val) || val.length > 120) continue;
+    out.push(`${prop}: ${val}`);
+  }
+  return out.join("; ");
+}
+
+/**
+ * Keeps formatting, drops anything that could run code.
+ * With `rich`, safe inline styles from the page editor are kept too.
+ */
+export function sanitizeHtml(html: string, rich = false): string {
   const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
   const root = doc.body.firstElementChild as HTMLElement;
   const walk = (el: Element) => {
     for (const child of Array.from(el.children)) {
-      if (!ALLOWED_TAGS.has(child.tagName)) {
-        if (["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "LINK", "META"].includes(child.tagName)) {
+      if (rich && child.tagName === "FONT") {
+        // <font> from the browser's editing commands becomes a styled span
+        const span = doc.createElement("span");
+        const parts: string[] = [];
+        const face = child.getAttribute("face");
+        const color = child.getAttribute("color");
+        const size = Number(child.getAttribute("size"));
+        if (face) parts.push(`font-family: ${face}`);
+        if (color) parts.push(`color: ${color}`);
+        if (FONT_SIZES[size]) parts.push(`font-size: ${FONT_SIZES[size]}`);
+        const st = child.getAttribute("style");
+        if (st) parts.push(st);
+        span.setAttribute("style", parts.join("; "));
+        while (child.firstChild) span.appendChild(child.firstChild);
+        child.replaceWith(span);
+        walk(el);
+        return;
+      }
+      if (!ALLOWED_TAGS.has(child.tagName) && !(rich && child.tagName === "MARK")) {
+        if (["SCRIPT", "STYLE", "IFRAME", "OBJECT", "EMBED", "LINK", "META", "SVG", "MATH", "TEMPLATE"].includes(child.tagName)) {
           child.remove();
           continue;
         }
@@ -37,8 +81,14 @@ export function sanitizeHtml(html: string): string {
       for (const attr of Array.from(child.attributes)) {
         const name = attr.name.toLowerCase();
         const val = attr.value.trim().toLowerCase();
+        if (rich && name === "style") {
+          const clean = cleanStyle(attr.value);
+          if (clean) child.setAttribute("style", clean);
+          else child.removeAttribute("style");
+          continue;
+        }
         const keep =
-          (name === "href" && !val.startsWith("javascript:")) ||
+          (name === "href" && /^(https?:|mailto:|#)/.test(val)) ||
           (name === "src" && (val.startsWith("data:image/") || val.startsWith("https://"))) ||
           name === "alt" ||
           name === "colspan" ||
@@ -48,6 +98,13 @@ export function sanitizeHtml(html: string): string {
       if (child.tagName === "A") {
         child.setAttribute("target", "_blank");
         child.setAttribute("rel", "noopener noreferrer");
+      }
+      if (rich && child.tagName === "SPAN" && !child.attributes.length) {
+        const frag = doc.createDocumentFragment();
+        while (child.firstChild) frag.appendChild(child.firstChild);
+        child.replaceWith(frag);
+        walk(el);
+        return;
       }
       walk(child);
     }

@@ -63,10 +63,15 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
 }
 
 const spineCache = new Map<string, THREE.Texture>();
+let gilded = false;
+/** The "gold leaf" gift: every spine gets tooled gilt panels and a gold title. */
+export function setGildedSpines(on: boolean) {
+  gilded = on;
+}
 
 /** Book spine: tinted leather, gilt bands, and the title set vertically in gold. */
 export function spineTexture(color: string, title: string | null): THREE.Texture {
-  const key = `${color}|${title ?? ""}`;
+  const key = `${color}|${title ?? ""}|${gilded ? "g" : ""}`;
   const hit = spineCache.get(key);
   if (hit) return hit;
   const W = 96;
@@ -93,6 +98,23 @@ export function spineTexture(color: string, title: string | null): THREE.Texture
   const gold = "#d9b45a";
   ctx.fillStyle = gold;
   for (const y of [22, 32, H - 36, H - 26]) ctx.fillRect(6, y, W - 12, 3);
+  if (gilded) {
+    // gold leaf: solid gilt caps, raised bands and a tooled frame
+    const leaf = ctx.createLinearGradient(0, 0, W, 0);
+    leaf.addColorStop(0, "#8a6420");
+    leaf.addColorStop(0.35, "#f6dc8c");
+    leaf.addColorStop(0.6, "#d9ad4c");
+    leaf.addColorStop(1, "#7a561a");
+    ctx.fillStyle = leaf;
+    ctx.fillRect(0, 0, W, 16);
+    ctx.fillRect(0, H - 16, W, 16);
+    for (const y of [44, H - 52]) ctx.fillRect(4, y, W - 8, 7);
+    ctx.strokeStyle = "#e9c66b";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(12, 60, W - 24, H - 120);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(17, 65, W - 34, H - 130);
+  }
   if (title) {
     ctx.save();
     ctx.translate(W / 2, H / 2);

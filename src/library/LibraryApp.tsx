@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import "./library.css";
+import "../account/account.css";
 import type { Book, Mode, Shelf, ShelfView } from "./types";
 import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./topics";
 import { deleteBook, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
+import Welcome from "../account/Welcome";
+import AuthDialog from "../account/AuthDialog";
+import Hub, { type HubTab } from "../account/Hub";
+import { useReader } from "../account/useReader";
+import { balance, liveStreak } from "../account/service";
+import { levelFor, today } from "../account/gifts";
 
 const ASSETS = "/assets/library";
 
@@ -28,9 +35,25 @@ function useFonts() {
     link.id = "bt-fonts";
     link.rel = "stylesheet";
     link.href =
-      "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&display=swap";
+      "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700&display=swap";
     document.head.append(pre, link);
   }, []);
+}
+
+function stored(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function store(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* private mode */
+  }
 }
 
 function buildViews(shelves: Shelf[], books: Book[]): ShelfView[] {
@@ -62,6 +85,27 @@ export default function LibraryApp() {
   const [modal, setModal] = useState<Modal>(null);
   const [hover, setHover] = useState<{ label: string; x: number; y: number } | null>(null);
   const [moving, setMoving] = useState(false);
+  // the welcome page greets first-time visitors and anyone who just logged out
+  const [welcome, setWelcome] = useState(() => stored("bt-visited") !== "1");
+  const [auth, setAuth] = useState<"login" | "signup" | null>(null);
+  const [hub, setHub] = useState<HubTab | null>(null);
+  const [night, setNight] = useState(() => stored("bt-night") === "1");
+  const [checkinHidden, setCheckinHidden] = useState(() => stored("bt-checkin-hidden") === today());
+  const { reader, refresh, scan, buy, signOut } = useReader();
+  const owned = useMemo(() => new Set(reader?.gifts ?? []), [reader]);
+  const maxCases = owned.has("cases") ? MAX_CASES + 4 : MAX_CASES;
+
+  const gifts = useMemo(
+    () => ({
+      cat: owned.has("cat"),
+      candles: owned.has("candles"),
+      gold: owned.has("gold"),
+      night: owned.has("night") && night,
+    }),
+    [owned, night],
+  );
+  const giftsRef = useRef(gifts);
+  giftsRef.current = gifts;
 
   const state = useRef({ mode, books, shelves, moving });
   state.current = { mode, books, shelves, moving };
@@ -133,6 +177,7 @@ export default function LibraryApp() {
         );
         sceneRef.current = scene;
         await scene.init(setProgress);
+        scene.setGifts(giftsRef.current);
         await scene.setShelves(buildViews(loadedShelves, loadedBooks));
         if (!cancelled) setReady(true);
       } catch (e) {
@@ -168,24 +213,39 @@ export default function LibraryApp() {
   }, [modal, readerOpen, goHall]);
 
   const enter = () => {
-    try {
-      localStorage.setItem("bt-visited", "1");
-    } catch {
-      /* private mode */
-    }
+    store("bt-visited", "1");
+    setWelcome(false);
     setMode({ name: "hall" });
   };
 
+  // returning visitors skip the welcome page and walk straight into the hall
   useEffect(() => {
-    if (!ready) return;
-    let visited = false;
-    try {
-      visited = localStorage.getItem("bt-visited") === "1";
-    } catch {
-      visited = false;
+    if (!ready || welcome) return;
+    setMode((m) => (m.name === "intro" ? { name: "hall" } : m));
+  }, [ready, welcome]);
+
+  // the room's gifts follow the reader's card
+  useEffect(() => {
+    if (ready) sceneRef.current?.setGifts(gifts);
+  }, [gifts, ready]);
+
+  const toggleNight = (on: boolean) => {
+    setNight(on);
+    store("bt-night", on ? "1" : null);
+  };
+
+  const logOut = async () => {
+    setHub(null);
+    await signOut();
+    store("bt-visited", null);
+    if (state.current.mode.name === "reading") {
+      setReaderOpen(false);
+      await sceneRef.current?.closeBook();
     }
-    if (visited) setMode((m) => (m.name === "intro" ? { name: "hall" } : m));
-  }, [ready]);
+    setMode({ name: "intro" });
+    void sceneRef.current?.focusHall();
+    setWelcome(true);
+  };
 
   const currentShelf = mode.name === "shelf" || mode.name === "reading" ? shelves.find((s) => s.id === mode.shelfId) : undefined;
   const currentView = currentShelf ? views.find((v) => v.id === currentShelf.id) : undefined;
@@ -221,7 +281,7 @@ export default function LibraryApp() {
   /** A new bookcase: the room grows to make space for it, then the camera goes to it. */
   const addShelf = async (title: string) => {
     const scene = sceneRef.current;
-    if (!scene || state.current.moving || state.current.shelves.length >= MAX_CASES) return;
+    if (!scene || state.current.moving || state.current.shelves.length >= maxCases) return;
     const order = Math.max(-1, ...state.current.shelves.map((s) => s.order)) + 1;
     const shelf: Shelf = { id: uid(), title, slotCount: SLOTS_PER_CASE, order };
     const next = [...state.current.shelves, shelf];
@@ -300,7 +360,10 @@ export default function LibraryApp() {
   };
 
   const totalNamed = books.length;
-  const showIntro = mode.name === "intro";
+  const showIntro = welcome || mode.name === "intro";
+  const scannedToday = reader?.lastVisit === today();
+  const streak = reader ? liveStreak(reader) : 0;
+  const lvl = levelFor(reader?.xp ?? 0);
 
   return (
     <div className="bt-root">
@@ -316,10 +379,55 @@ export default function LibraryApp() {
               <em>Winter reading room</em>
             </span>
           </button>
-          <div className="bt-count">
-            {totalNamed} {totalNamed === 1 ? "book" : "books"} on the shelves
+          <div className="ac-topright">
+            <div className="bt-count">
+              {totalNamed} {totalNamed === 1 ? "book" : "books"}
+            </div>
+            {reader && (
+              <>
+                <button
+                  className={`ac-chip ${scannedToday ? "is-hot" : "is-cold"}`}
+                  onClick={() => setHub("card")}
+                  title={scannedToday ? "Checked in today" : "Scan your card to keep the streak"}
+                >
+                  <span aria-hidden>🔥</span>
+                  {streak}
+                  <small className="ac-chip-label">{streak === 1 ? "day" : "days"}</small>
+                </button>
+                <button className="ac-chip" onClick={() => setHub("gifts")} title={`${balance(reader)} XP to spend in the gift shop`}>
+                  <span aria-hidden>✦</span>
+                  Lv {lvl.level}
+                  <small className="ac-chip-label">{reader.xp} XP</small>
+                </button>
+                <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your library card, gifts and friends">
+                  <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
+                  <span className="ac-chip-label">{reader.guest ? "Guest" : reader.displayName.split(" ")[0]}</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
+      )}
+
+      {mode.name === "hall" && ready && !welcome && reader && !scannedToday && !checkinHidden && !hub && (
+        <div className="ac-checkin" role="status">
+          <span>
+            🎫 You haven't scanned your library card today. <b>Keep your {streak > 0 ? `${streak}-day ` : ""}streak</b>
+          </span>
+          <button className="ac-btn ac-btn-primary ac-btn-sm" onClick={() => setHub("card")}>
+            Scan card
+          </button>
+          <button
+            className="ac-x"
+            aria-label="Hide for today"
+            onClick={() => {
+              setCheckinHidden(true);
+              store("bt-checkin-hidden", today());
+            }}
+          >
+            ×
+          </button>
+        </div>
       )}
 
       {mode.name === "hall" && ready && (
@@ -345,8 +453,8 @@ export default function LibraryApp() {
               <button
                 className="bt-dir-item bt-dir-add"
                 onClick={() => setModal({ kind: "new-shelf" })}
-                disabled={moving || shelves.length >= MAX_CASES}
-                title={shelves.length >= MAX_CASES ? "The room is as big as it gets" : "The room grows to make space"}
+                disabled={moving || shelves.length >= maxCases}
+                title={shelves.length >= maxCases ? "The room is as big as it gets" : "The room grows to make space"}
               >
                 <span aria-hidden>＋</span>
                 <span className="bt-dir-name">Add a bookcase</span>
@@ -417,41 +525,63 @@ export default function LibraryApp() {
         />
       )}
 
-      {(showIntro || !ready) && !failed && (
-        <div className={`bt-intro ${ready && !showIntro ? "is-hidden" : ""}`}>
+      {showIntro && !failed && (
+        <Welcome
+          reader={reader}
+          ready={ready}
+          progress={progress}
+          onEnter={enter}
+          onAuth={setAuth}
+          onSignOut={() => void logOut()}
+        />
+      )}
+
+      {!showIntro && !ready && !failed && (
+        <div className="bt-intro">
           <div className="bt-intro-card">
             <img className="bt-intro-logo" src={`${ASSETS}/logo.png`} alt="" />
             <h1>Bibliotech</h1>
-            <p className="bt-intro-lede">
-              A winter reading room for your study materials. Every bookcase is a subject, every book a topic.
-            </p>
-            <ol className="bt-intro-steps">
-              <li>
-                <b>Add a bookcase</b> for each subject you study. The room starts small and grows with every one.
-              </li>
-              <li>
-                <b>Pick a blank book</b> and give it the topic it will hold.
-              </li>
-              <li>
-                <b>Write in it or upload</b> presentations, worksheets and textbooks. They are bound as real pages you
-                can turn.
-              </li>
-            </ol>
-            {ready ? (
-              <button className="bt-enter" onClick={enter}>
-                Enter the library
-              </button>
-            ) : (
-              <div className="bt-loading">
-                <div className="bt-loading-bar">
-                  <span style={{ width: `${Math.round(progress * 100)}%` }} />
-                </div>
-                <p>Lighting the lamps…</p>
+            <div className="bt-loading">
+              <div className="bt-loading-bar">
+                <span style={{ width: `${Math.round(progress * 100)}%` }} />
               </div>
-            )}
-            <p className="bt-privacy">Your books are kept privately in this browser.</p>
+              <p>Lighting the lamps…</p>
+            </div>
           </div>
         </div>
+      )}
+
+      {hub && reader && !showIntro && (
+        <Hub
+          tab={hub}
+          reader={reader}
+          onTab={setHub}
+          onClose={() => setHub(null)}
+          scan={scan}
+          buy={buy}
+          onAuth={(t) => {
+            setHub(null);
+            setAuth(t);
+          }}
+          onSignOut={() => void logOut()}
+          night={night}
+          onNight={toggleNight}
+        />
+      )}
+
+      {auth && (
+        <AuthDialog
+          initial={auth}
+          onClose={() => setAuth(null)}
+          onSignedIn={() => {
+            setAuth(null);
+            void refresh();
+          }}
+          onGuest={() => {
+            setAuth(null);
+            if (welcome) enter();
+          }}
+        />
       )}
 
       {failed && (
