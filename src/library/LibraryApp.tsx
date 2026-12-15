@@ -37,7 +37,7 @@ function useFonts() {
     link.id = "bt-fonts";
     link.rel = "stylesheet";
     link.href =
-      "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=Inter:wght@400;500;600;700&display=swap";
+      "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Sans:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap";
     document.head.append(pre, link);
   }, []);
 }
@@ -89,11 +89,16 @@ export default function LibraryApp() {
   const [moving, setMoving] = useState(false);
   // the welcome page greets first-time visitors and anyone who just logged out
   const [welcome, setWelcome] = useState(() => stored("bt-visited") !== "1");
-  const [auth, setAuth] = useState<"login" | "signup" | null>(null);
+  const [auth, setAuth] = useState<"login" | "signup" | "reset" | null>(null);
   const [hub, setHub] = useState<HubTab | null>(null);
   const [night, setNight] = useState(() => stored("bt-night") === "1");
   const [checkinHidden, setCheckinHidden] = useState(() => stored("bt-checkin-hidden") === today());
-  const { reader, refresh, scan, buy, signOut } = useReader();
+  const { reader, refresh, scan, buy, signOut, linkReturn, clearLinkReturn } = useReader();
+  // back from a password reset email: ask for the new password; back from a failed sign-in: say why
+  useEffect(() => {
+    if (linkReturn.recovery) setAuth("reset");
+    else if (linkReturn.error) setAuth("login");
+  }, [linkReturn]);
   const owned = useMemo(() => new Set(reader?.gifts ?? []), [reader]);
   const maxCases = owned.has("cases") ? MAX_CASES + 4 : MAX_CASES;
 
@@ -623,9 +628,14 @@ export default function LibraryApp() {
       {auth && (
         <AuthDialog
           initial={auth}
-          onClose={() => setAuth(null)}
+          notice={linkReturn.error}
+          onClose={() => {
+            setAuth(null);
+            clearLinkReturn();
+          }}
           onSignedIn={() => {
             setAuth(null);
+            clearLinkReturn();
             void refresh();
           }}
           onGuest={() => {

@@ -5,6 +5,8 @@ import type { GiftId } from "./gifts";
 /** The current reader (signed in, or this browser's guest card), kept fresh. */
 export function useReader() {
   const [reader, setReader] = useState<Reader | null>(null);
+  // what a sign-in link brought back: a password reset to finish, or an error to show
+  const [linkReturn, setLinkReturn] = useState(() => account.takeReturn());
 
   const refresh = useCallback(async () => {
     const r = await account.reader();
@@ -14,7 +16,10 @@ export function useReader() {
 
   useEffect(() => {
     void refresh();
-    return account.onAuthChange(() => void refresh());
+    return account.onAuthChange((event) => {
+      if (event === "PASSWORD_RECOVERY") setLinkReturn({ recovery: true, error: null });
+      void refresh();
+    });
   }, [refresh]);
 
   const scan = useCallback(async (): Promise<ScanResult> => {
@@ -47,5 +52,7 @@ export function useReader() {
     await refresh();
   }, [refresh]);
 
-  return { reader, refresh, scan, buy, rename, signOut };
+  const clearLinkReturn = useCallback(() => setLinkReturn({ recovery: false, error: null }), []);
+
+  return { reader, refresh, scan, buy, rename, signOut, linkReturn, clearLinkReturn };
 }

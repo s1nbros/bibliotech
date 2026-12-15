@@ -26,21 +26,27 @@ npm run dev
 
 The generated art (window view, wood, damask, leather, paper, logo) lives in `public/assets/library/`. Without it the room falls back to plain colours.
 
-## Accounts (optional, Supabase)
+## Accounts (Supabase): email and Google sign-in
 
 Without any setup the site runs in guest mode: the library card, streak, XP and gifts are kept in the browser, and log in / sign up say accounts aren't switched on. To switch accounts on:
 
 1. Create a free project at [supabase.com](https://supabase.com).
 2. In the project, open **SQL Editor**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql) and run it. It creates the tables, row-level security and the functions the site calls (it is safe to run again).
-3. In **Project Settings → API**, copy the **Project URL** and the **anon public** key.
-4. In Vercel, open the project's **Settings → Environment Variables** and add:
-   - `VITE_SUPABASE_URL` = the Project URL
-   - `VITE_SUPABASE_ANON_KEY` = the anon public key
+3. Copy two values:
+   - **Project URL** (looks like `https://abcd1234.supabase.co`): press **Connect** at the top of the project page, or open **Project Settings → Data API**.
+   - **Publishable key** (starts with `sb_publishable_`; older projects call it the **anon public** key): **Project Settings → API Keys**.
 
-   Then redeploy (the values are built into the site). For local development put the same two lines in a `.env.local` file.
-5. In Supabase **Authentication → URL Configuration**, set the **Site URL** to your Vercel address so the confirmation emails link back to the site. To let people sign in without confirming their email, turn off **Confirm email** under **Authentication → Providers → Email**.
+   Put them in [`src/account/config.ts`](src/account/config.ts), or in Vercel under **Settings → Environment Variables** as `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` and redeploy. Never use the **secret** / **service_role** key: it would give anyone full control of the database.
+4. In Supabase **Authentication → URL Configuration**, set the **Site URL** to the site's address (for example `https://bibliotech.vercel.app`) and add the same address followed by `/**` under **Redirect URLs**. Sign-in links and Google bring readers back there.
+5. Google sign-in:
+   1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project, open **APIs & Services → OAuth consent screen** (also called **Google Auth Platform**) and fill in the app name, support email and audience **External**.
+   2. Open **Clients** (or **Credentials → Create credentials → OAuth client ID**), choose **Web application**, and under **Authorized redirect URIs** add `https://<your project>.supabase.co/auth/v1/callback`. Supabase shows this exact address on its Google page.
+   3. Copy the **Client ID** and **Client secret** into Supabase **Authentication → Sign In / Providers → Google**, turn it on and save.
+6. Optional: to let people in without confirming their email first, turn off **Confirm email** under **Authentication → Sign In / Providers → Email**.
 
-The anon key is meant to be public. Signed-in readers can see each other's profile (name, username, card number, XP and streak; never emails), but only their own visits, gifts and friendships. Nobody can write to the tables directly: every change (scanning a card, buying a gift, friend requests) goes through checked database functions.
+Google readers get a username from their email address (`kay.reads@gmail.com` becomes `kayreads`) and their Google name on the card. "Forgot your password?" emails a link that opens the site on a "Choose a new password" card.
+
+The publishable key is meant to be public. Signed-in readers can see each other's profile (name, username, card number, XP and streak; never emails), but only their own visits, gifts and friendships. Nobody can write to the tables directly: every change (scanning a card, buying a gift, friend requests) goes through checked database functions.
 
 ## Code map
 
@@ -50,5 +56,5 @@ The anon key is meant to be public. Signed-in readers can see each other's profi
 - `src/library/importers.ts`: turns PDF / PPTX / DOCX / images / text into pages
 - `src/library/db.ts`: IndexedDB storage
 - `src/library/Ribbon.tsx`: the Word-style formatting ribbon
-- `src/account/`: welcome page, log in / sign up, library card, gift shop and friends (`service.ts` talks to Supabase or the guest card)
+- `src/account/`: welcome page, log in / sign up (email or Google), library card, gift shop and friends (`service.ts` talks to Supabase or the guest card)
 - `supabase/schema.sql`: database tables, security rules and functions

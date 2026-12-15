@@ -104,8 +104,17 @@ end $$;
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 declare
-  wanted text := lower(regexp_replace(coalesce(new.raw_user_meta_data ->> 'username', ''), '[^a-zA-Z0-9_]', '', 'g'));
-  name text := left(coalesce(nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''), wanted), 40);
+  -- email sign-ups choose a username; Google sign-ups get one from their email address
+  wanted text := lower(regexp_replace(coalesce(
+    nullif(new.raw_user_meta_data ->> 'username', ''),
+    split_part(coalesce(new.email, ''), '@', 1)
+  ), '[^a-zA-Z0-9_]', '', 'g'));
+  name text := left(coalesce(
+    nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''),
+    nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''),
+    nullif(trim(new.raw_user_meta_data ->> 'name'), ''),
+    wanted
+  ), 40);
   candidate text;
 begin
   if char_length(wanted) < 3 then
