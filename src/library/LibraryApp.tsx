@@ -93,6 +93,7 @@ export default function LibraryApp() {
   const [auth, setAuth] = useState<"login" | "signup" | "reset" | null>(null);
   const [hub, setHub] = useState<HubTab | null>(null);
   const [night, setNight] = useState(() => stored("bt-night") === "1");
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [toast, setToast] = useState<{ title: string; sub?: string; bad?: boolean } | null>(null);
   const { reader, refresh, scan, buy, signOut, linkReturn, clearLinkReturn } = useReader();
   // back from a password reset email: ask for the new password; back from a failed sign-in: say why
@@ -559,6 +560,41 @@ export default function LibraryApp() {
         </section>
       )}
 
+      {confirmLogout && reader && (
+        <div className="ac-modal-wrap ac-auth-wrap" onClick={() => setConfirmLogout(false)}>
+          <div
+            className="ac-auth ac-confirm"
+            role="alertdialog"
+            aria-modal
+            aria-labelledby="ac-confirm-title"
+            aria-describedby="ac-confirm-text"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.key === "Escape" && setConfirmLogout(false)}
+          >
+            <h2 id="ac-confirm-title">Log out?</h2>
+            <p id="ac-confirm-text" className="ac-auth-sub">
+              {reader.guest
+                ? "Your guest card, streak and books stay saved in this browser for next time."
+                : "Your streak, XP and friends are saved to your account. Log in again to pick up where you left off."}
+            </p>
+            <div className="ac-confirm-actions">
+              <button className="ac-auth-secondary" onClick={() => setConfirmLogout(false)} autoFocus>
+                Cancel
+              </button>
+              <button
+                className="ac-auth-primary"
+                onClick={() => {
+                  setConfirmLogout(false);
+                  void logOut();
+                }}
+              >
+                Log out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
         <div className={`bt-toast ${toast.bad ? "is-bad" : ""}`} role="status" onClick={() => setToast(null)}>
           <strong>{toast.title}</strong>
@@ -591,7 +627,7 @@ export default function LibraryApp() {
           progress={progress}
           onEnter={enter}
           onAuth={setAuth}
-          onSignOut={() => void logOut()}
+          onSignOut={() => setConfirmLogout(true)}
         />
       )}
 
@@ -622,7 +658,7 @@ export default function LibraryApp() {
             setHub(null);
             setAuth(t);
           }}
-          onSignOut={() => void logOut()}
+          onSignOut={() => setConfirmLogout(true)}
           night={night}
           onNight={toggleNight}
         />

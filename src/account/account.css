@@ -2544,3 +2544,32 @@
   place-items: center;
   padding: 18px 0 6px;
 }
+
+/* "Log out?" confirmation */
+.ac-confirm {
+  width: min(360px, 100%);
+}
+.ac-confirm .ac-auth-sub {
+  margin-bottom: 20px;
+}
+.ac-confirm-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.ac-confirm-actions .ac-auth-primary {
+  margin-top: 0;
+}
+.ac-auth-secondary {
+  height: 44px;
+  border: 1px solid var(--a-line-hi);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--a-text) !important;
+  font-size: 15px !important;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ac-auth-secondary:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
