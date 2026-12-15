@@ -70,7 +70,11 @@ function capture(el: Element, id: number) {
   }
 }
 
-const easeInOut = (k: number) => (k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2);
+type Ease = (k: number) => number;
+const easeInOut: Ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - (-2 * k + 2) ** 3 / 2);
+const easeOut: Ease = (k) => 1 - (1 - k) ** 3;
+const easeSine: Ease = (k) => -(Math.cos(Math.PI * k) - 1) / 2;
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 function loadInk(): InkSettings {
@@ -113,6 +117,12 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   const raf = useRef(0);
   const leafRef = useRef<HTMLDivElement>(null);
   const shadeRef = useRef<HTMLDivElement>(null);
+  const versoShadeRef = useRef<HTMLDivElement>(null);
+  const castLRef = useRef<HTMLDivElement>(null);
+  const castRRef = useRef<HTMLDivElement>(null);
+  const riffleTo = useRef<number | null>(null);
+  const riffling = useRef(false);
+  const [scrub, setScrub] = useState<number | null>(null);
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<Gesture>({ kind: "none" });
   const gestured = useRef(false);
@@ -191,40 +201,70 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
   /* ------------------------------------------------------------ turning pages */
 
   // The turning leaf is moved by hand (not by a CSS animation) so it can follow a finger.
+  // As it turns, its two faces darken towards the moment it stands upright, and its edge
+  // casts a soft shadow on the page it uncovers and on the page it comes down on.
   const applyTurn = useCallback((p: number) => {
     turnP.current = p;
     const el = leafRef.current;
     const dir = flipRef.current;
     if (!el || !dir) return;
+    const lift = Math.sin(Math.PI * p);
+    const tilt = `translateZ(${(lift * 3).toFixed(2)}px) rotateX(${(lift * 1.2).toFixed(3)}deg)`;
     let t: string;
     let o = 1;
-    if (!live.current.single) t = `rotateY(${dir === "next" ? -180 * p : 180 * p}deg)`;
+    if (!live.current.single) t = `rotateY(${(dir === "next" ? -180 * p : 180 * p).toFixed(3)}deg) ${tilt}`;
     else if (dir === "next") {
-      t = `rotateY(${-120 * p}deg)`;
+      t = `rotateY(${(-120 * p).toFixed(3)}deg) ${tilt}`;
       o = p > 0.8 ? (1 - p) / 0.2 : 1;
     } else {
-      t = `rotateY(${-120 * (1 - p)}deg)`;
+      t = `rotateY(${(-120 * (1 - p)).toFixed(3)}deg) ${tilt}`;
       o = p < 0.2 ? p / 0.2 : 1;
     }
     el.style.transform = t;
     el.style.opacity = String(o);
-    if (shadeRef.current) shadeRef.current.style.opacity = String(Math.sin(Math.PI * p));
+    if (shadeRef.current) shadeRef.current.style.opacity = String(Math.min(1, p / 0.5) * (p < 0.5 ? 1 : 0) * 0.9);
+    if (versoShadeRef.current) versoShadeRef.current.style.opacity = String(p > 0.5 ? Math.min(1, (1 - p) / 0.5) * 0.9 : 0);
+    // the shadow thrown by the moving edge, on whichever page lies beyond it
+    const c = Math.cos(Math.PI * p);
+    const leaving = dir === "next" ? castRRef.current : castLRef.current;
+    const landing = dir === "next" ? castLRef.current : castRRef.current;
+    const W = PAGE_W;
+    if (live.current.single) {
+      const cast = castRRef.current;
+      if (cast) {
+        const a = ((dir === "next" ? 120 * p : 120 * (1 - p)) * Math.PI) / 180;
+        cast.style.opacity = String(lift * 0.8);
+        cast.style.transform = `translateX(${(W * Math.max(0, Math.cos(a))).toFixed(1)}px)`;
+      }
+      return;
+    }
+    if (leaving) {
+      leaving.style.opacity = String(c > 0 ? lift * 0.9 : 0);
+      leaving.style.transform = `translateX(${(dir === "next" ? 1 : -1) * W * Math.max(0, c)}px)`;
+    }
+    if (landing) {
+      landing.style.opacity = String(c < 0 ? lift * 0.9 : 0);
+      landing.style.transform = `translateX(${(dir === "next" ? -1 : 1) * W * Math.max(0, -c)}px)`;
+    }
   }, []);
 
   useLayoutEffect(() => {
     if (flip) applyTurn(turnP.current);
+    else {
+      for (const el of [castLRef.current, castRRef.current]) if (el) el.style.opacity = "0";
+    }
   }, [flip, applyTurn]);
 
   const animateTurn = useCallback(
-    (to: number, ms: number) =>
+    (to: number, ms: number, ease: Ease = easeInOut) =>
       new Promise<void>((resolve) => {
         cancelAnimationFrame(raf.current);
         const from = turnP.current;
-        const dur = Math.max(90, ms * Math.abs(to - from));
+        const dur = Math.max(160, ms * Math.abs(to - from));
         const t0 = performance.now();
         const step = (now: number) => {
           const k = Math.min(1, (now - t0) / dur);
-          applyTurn(from + (to - from) * easeInOut(k));
+          applyTurn(from + (to - from) * ease(k));
           if (k < 1) raf.current = requestAnimationFrame(step);
           else resolve();
         };
@@ -264,6 +304,43 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     },
     [animateTurn, endTurn],
   );
+
+  /** Leafs quickly through the book to a spread, turning each page, as when riffling the slider. */
+  const riffle = async (target: number) => {
+    riffleTo.current = target;
+    if (riffling.current) return;
+    riffling.current = true;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    try {
+      for (let guard = 0; guard < 400; guard++) {
+        const want = riffleTo.current ?? live.current.index;
+        const i = live.current.index;
+        if (want === i) break;
+        const dist = Math.abs(want - i);
+        if (reduce || dist > 8) {
+          // a long way: jump most of it, then turn the last few pages
+          setIndex(reduce ? want : want + (want > i ? -4 : 4));
+          await nextFrame();
+          await nextFrame();
+          continue;
+        }
+        if (flipRef.current) {
+          await nextFrame();
+          continue;
+        }
+        startTurn(want > i ? "next" : "prev");
+        await nextFrame();
+        await animateTurn(1, dist > 2 ? 240 : dist > 1 ? 330 : 520, dist > 1 ? easeSine : easeInOut);
+        endTurn(true);
+        await nextFrame();
+        await nextFrame();
+      }
+    } finally {
+      riffling.current = false;
+      riffleTo.current = null;
+      setScrub(null);
+    }
+  };
 
   const jumpToPage = useCallback(
     (pageIdx: number) => {
@@ -416,10 +493,14 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     setDrawing(false);
     setEditing(true);
     jumpToPage(pages.length - 1);
-    window.setTimeout(() => {
-      const el = document.querySelector<HTMLElement>(`[data-page-id="${page.id}"]`);
-      el?.focus();
-    }, 80);
+    // put the caret on the new page as soon as it is on screen
+    let tries = 0;
+    const focusNew = () => {
+      const el = document.querySelector<HTMLElement>(`[data-page-id="${page.id}"][contenteditable="true"]`);
+      if (el) el.focus();
+      else if (++tries < 40) window.setTimeout(focusNew, 50);
+    };
+    window.setTimeout(focusNew, 30);
   };
 
   const removePage = (id: string) => {
@@ -484,7 +565,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
     const g = gesture.current;
     if (g.kind === "draw") g.path.remove();
     if (g.kind === "erase") g.svg.querySelectorAll<SVGPathElement>("path[data-i]").forEach((el) => (el.style.display = ""));
-    if (g.kind === "flip") void animateTurn(0, FLIP_MS * 0.6).then(() => endTurn(false));
+    if (g.kind === "flip") void animateTurn(0, FLIP_MS * 0.6, easeOut).then(() => endTurn(false));
     gesture.current = { kind: "none" };
   };
 
@@ -667,7 +748,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
       const p = turnP.current;
       const flick = g.dir === "next" ? -g.v : g.v;
       const done = !cancelled && (p > 0.33 || (flick > 0.45 && p > 0.05));
-      void animateTurn(done ? 1 : 0, FLIP_MS * (done ? 0.8 : 0.6)).then(() => endTurn(done));
+      void animateTurn(done ? 1 : 0, FLIP_MS * (done ? 0.85 : 0.6), easeOut).then(() => endTurn(done));
       return;
     }
     if (g.kind === "maybe" && !cancelled && g.onBook && g.tappable && !live.current.drawing) {
@@ -909,11 +990,26 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
               {!single && renderPage(staticLeft, !flip, "left")}
               {renderPage(staticRight, !flip, "right")}
               {!single && <div className="bt-gutter" />}
+              {!single && (
+                <div className="bt-cast-clip bt-cast-clip-l" aria-hidden>
+                  <div ref={castLRef} className="bt-cast bt-cast-l" />
+                </div>
+              )}
+              <div className={`bt-cast-clip bt-cast-clip-r ${single ? "is-single" : ""}`} aria-hidden>
+                <div ref={castRRef} className="bt-cast bt-cast-r" />
+              </div>
               {flip && (
                 <div ref={leafRef} className={`bt-leaf bt-leaf-${flip} ${single ? "is-single" : ""}`}>
-                  <div className="bt-face bt-front">{renderPage(leafFront, false, flip === "next" ? "right" : single ? "right" : "left")}</div>
-                  {!single && <div className="bt-face bt-verso">{renderPage(leafBack, false, flip === "next" ? "left" : "right")}</div>}
-                  <div ref={shadeRef} className="bt-leaf-shade" />
+                  <div className="bt-face bt-front">
+                    {renderPage(leafFront, false, flip === "next" ? "right" : single ? "right" : "left")}
+                    <div ref={shadeRef} className={`bt-leaf-shade is-${flip === "next" || single ? "from-left" : "from-right"}`} />
+                  </div>
+                  {!single && (
+                    <div className="bt-face bt-verso">
+                      {renderPage(leafBack, false, flip === "next" ? "left" : "right")}
+                      <div ref={versoShadeRef} className={`bt-leaf-shade is-${flip === "next" ? "from-right" : "from-left"}`} />
+                    </div>
+                  )}
                 </div>
               )}
               {index > 0 && !flip && !drawing && (
@@ -946,11 +1042,14 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
                 type="range"
                 min={0}
                 max={count - 1}
-                value={index}
-                disabled={!!flip}
+                value={scrub ?? index}
                 aria-label="Leaf through the book"
-                onChange={(e) => setIndex(Number(e.target.value))}
-                style={{ ["--fill" as string]: `${(index / Math.max(1, count - 1)) * 100}%` }}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setScrub(v);
+                  void riffle(v);
+                }}
+                style={{ ["--fill" as string]: `${((scrub ?? index) / Math.max(1, count - 1)) * 100}%` }}
               />
             )}
           </div>

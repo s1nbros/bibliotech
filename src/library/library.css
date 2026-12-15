@@ -729,12 +729,56 @@
 .bt-face.bt-verso {
   transform: rotateY(180deg);
 }
+.bt-leaf {
+  will-change: transform;
+}
 .bt-leaf-shade {
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: 0;
-  background: linear-gradient(90deg, rgba(0, 0, 0, 0.25), transparent 40%);
+}
+.bt-leaf-shade.is-from-left {
+  background: linear-gradient(90deg, rgba(48, 30, 12, 0.5), rgba(48, 30, 12, 0.18) 55%, rgba(48, 30, 12, 0.08));
+}
+.bt-leaf-shade.is-from-right {
+  background: linear-gradient(270deg, rgba(48, 30, 12, 0.5), rgba(48, 30, 12, 0.18) 55%, rgba(48, 30, 12, 0.08));
+}
+/* the soft shadow the turning page throws on the page beyond its edge */
+.bt-cast-clip {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+.bt-cast-clip-l {
+  left: 0;
+}
+.bt-cast-clip-r {
+  left: 50%;
+}
+.bt-cast-clip-r.is-single {
+  left: 0;
+  width: 100%;
+}
+.bt-cast {
+  position: absolute;
+  top: 0;
+  width: 90px;
+  height: 100%;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.bt-cast-r {
+  left: 0;
+  background: linear-gradient(90deg, rgba(40, 24, 8, 0.38), rgba(40, 24, 8, 0.12) 40%, transparent);
+}
+.bt-cast-l {
+  right: 0;
+  background: linear-gradient(270deg, rgba(40, 24, 8, 0.38), rgba(40, 24, 8, 0.12) 40%, transparent);
 }
 .bt-corner {
   position: absolute;
