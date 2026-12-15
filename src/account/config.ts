@@ -9,5 +9,5 @@
 /* here.                                                               */
 /* ------------------------------------------------------------------ */
 
-export const SUPABASE_URL = "";
-export const SUPABASE_PUBLISHABLE_KEY = "";
+export const SUPABASE_URL = "https://daaefontxjrzkvrfhhqp.supabase.co";
+export const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_JObush1_kvvapITplENmsQ_-KgbOfzL";
