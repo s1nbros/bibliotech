@@ -13,10 +13,10 @@ type Props = {
 };
 
 const TITLES: Record<View, { title: string; sub: string }> = {
-  login: { title: "Welcome back", sub: "Log in to pick up your streak, XP and friends on any device." },
-  signup: { title: "Get your library card", sub: "Free. Your card keeps your daily streak, XP, gifts and friends." },
-  forgot: { title: "Reset your password", sub: "We'll email you a link to choose a new one." },
-  reset: { title: "Choose a new password", sub: "Then you're back in." },
+  login: { title: "Log in", sub: "Your streak, XP and friends, on any device." },
+  signup: { title: "Create an account", sub: "Keep your streak, XP and friends on any device." },
+  forgot: { title: "Reset your password", sub: "Enter your email and we'll send you a link." },
+  reset: { title: "Choose a new password", sub: "At least 6 characters." },
 };
 
 /** Google's "G", in its own colours, as its sign-in guidelines ask. */
@@ -101,179 +101,160 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
   const asksPassword = view !== "forgot";
 
   return (
-    <div className="ac-modal-wrap ac-slip-wrap" onClick={onClose}>
-      <div className="ac-slip" role="dialog" aria-modal aria-labelledby="ac-slip-title" onClick={(e) => e.stopPropagation()}>
-        <div className="ac-slip-head">
-          <span className="ac-slip-mark">
-            <img src="/assets/library/logo.png" alt="" />
-            Bibliotech
-          </span>
-          <button className="ac-slip-x" onClick={onClose} aria-label="Close">
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-              <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
+    <div className="ac-modal-wrap ac-auth-wrap" onClick={onClose}>
+      <div className="ac-auth" role="dialog" aria-modal aria-labelledby="ac-auth-title" onClick={(e) => e.stopPropagation()}>
+        <button className="ac-auth-x" onClick={onClose} aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+            <path d="M2 2l10 10M12 2L2 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </button>
 
-        <div className="ac-slip-body">
-          <h2 id="ac-slip-title">{sent === "confirm" ? "Check your inbox" : sent === "reset" ? "Link on its way" : title}</h2>
+        <h2 id="ac-auth-title">{sent === "confirm" ? "Check your email" : sent === "reset" ? "Check your email" : title}</h2>
 
-          {!accountsEnabled ? (
-            <div className="ac-slip-note">
-              <p>Accounts aren't switched on for this library yet.</p>
-              <p>You can still use everything as a guest: your card and streak are kept in this browser.</p>
-              <button className="ac-slip-go" onClick={onGuest}>
-                Continue as guest
-              </button>
-            </div>
-          ) : sent ? (
-            <div className="ac-slip-note">
-              <p>
-                {sent === "confirm" ? "We sent a confirmation link to " : "We sent a password reset link to "}
-                <b>{email.trim()}</b>.
-              </p>
-              <p>{sent === "confirm" ? "Open it on this device and you'll be signed in." : "Open it on this device to choose a new password."}</p>
-              <button className="ac-slip-go" onClick={() => go("login")}>
-                Back to log in
-              </button>
-            </div>
-          ) : (
-            <>
-              <p className="ac-slip-sub">{sub}</p>
+        {!accountsEnabled ? (
+          <div className="ac-auth-note">
+            <p>Accounts aren't switched on for this site yet. You can use everything as a guest: your card and streak are saved in this browser.</p>
+            <button className="ac-auth-primary" onClick={onGuest}>
+              Continue as guest
+            </button>
+          </div>
+        ) : sent ? (
+          <div className="ac-auth-note">
+            <p>
+              {sent === "confirm" ? "We sent a confirmation link to " : "We sent a reset link to "}
+              <b>{email.trim()}</b>. {sent === "confirm" ? "Open it on this device to finish signing up." : "Open it on this device to choose a new password."}
+            </p>
+            <button className="ac-auth-primary" onClick={() => go("login")}>
+              Back to log in
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="ac-auth-sub">{sub}</p>
 
-              {withGoogle && (
-                <>
-                  <button className="ac-google" type="button" onClick={() => void google()} disabled={busy !== null}>
-                    {busy === "google" ? <span className="ac-slip-spin" aria-hidden /> : <GoogleG />}
-                    {view === "signup" ? "Sign up with Google" : "Log in with Google"}
-                  </button>
-                  <div className="ac-slip-or" role="separator">
-                    <span>or with your email</span>
-                  </div>
-                </>
-              )}
+            {withGoogle && (
+              <>
+                <button className="ac-auth-google" type="button" onClick={() => void google()} disabled={busy !== null}>
+                  {busy === "google" ? <span className="ac-auth-spin" aria-hidden /> : <GoogleG />}
+                  Continue with Google
+                </button>
+                <div className="ac-auth-or" role="separator">
+                  or
+                </div>
+              </>
+            )}
 
-              <form className="ac-slip-form" onSubmit={submit}>
-                {view === "signup" && (
-                  <>
-                    <label className="ac-line">
-                      <span>Your name</span>
-                      <input ref={first} value={name} onChange={(e) => setName(e.target.value)} placeholder="Ada Lovelace" maxLength={40} autoComplete="name" />
-                    </label>
-                    <label className="ac-line">
-                      <span>Username</span>
-                      <input
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
-                        placeholder="ada_reads"
-                        maxLength={20}
-                        minLength={3}
-                        required
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        autoComplete="username"
-                      />
-                      <small>How friends find you: 3 to 20 letters, numbers or _</small>
-                    </label>
-                  </>
-                )}
-                {asksEmail && (
-                  <label className="ac-line">
-                    <span>Email</span>
+            <form className="ac-auth-form" onSubmit={submit}>
+              {view === "signup" && (
+                <div className="ac-auth-row">
+                  <label className="ac-field">
+                    <span>Name</span>
+                    <input ref={first} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="name" />
+                  </label>
+                  <label className="ac-field">
+                    <span>Username</span>
                     <input
-                      ref={view === "signup" ? undefined : first}
-                      type="email"
-                      inputMode="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
+                      maxLength={20}
+                      minLength={3}
                       required
                       autoCapitalize="none"
                       autoCorrect="off"
                       spellCheck={false}
-                      autoComplete="email"
+                      autoComplete="username"
+                      aria-describedby="ac-username-hint"
                     />
                   </label>
-                )}
-                {asksPassword && (
-                  <label className="ac-line">
-                    <span>{view === "reset" ? "New password" : "Password"}</span>
-                    <span className="ac-line-field">
-                      <input
-                        ref={view === "reset" ? first : undefined}
-                        type={showPassword ? "text" : "password"}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={view === "login" ? "Your password" : "At least 6 characters"}
-                        minLength={6}
-                        required
-                        autoComplete={view === "login" ? "current-password" : "new-password"}
-                      />
-                      <button
-                        type="button"
-                        className="ac-line-show"
-                        aria-pressed={showPassword}
-                        onClick={() => setShowPassword((v) => !v)}
-                      >
-                        {showPassword ? "Hide" : "Show"}
+                  <small id="ac-username-hint">Letters, numbers and underscores. Friends find you by it.</small>
+                </div>
+              )}
+              {asksEmail && (
+                <label className="ac-field">
+                  <span>Email</span>
+                  <input
+                    ref={view === "signup" ? undefined : first}
+                    type="email"
+                    inputMode="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    autoComplete="email"
+                  />
+                </label>
+              )}
+              {asksPassword && (
+                <label className="ac-field">
+                  <span className="ac-field-top">
+                    {view === "reset" ? "New password" : "Password"}
+                    {view === "login" && (
+                      <button type="button" className="ac-auth-link" onClick={() => go("forgot")}>
+                        Forgot password?
                       </button>
-                    </span>
-                  </label>
-                )}
-                {view === "login" && (
-                  <button type="button" className="ac-slip-text ac-slip-forgot" onClick={() => go("forgot")}>
-                    Forgot your password?
+                    )}
+                  </span>
+                  <span className="ac-field-box">
+                    <input
+                      ref={view === "reset" ? first : undefined}
+                      type={showPassword ? "text" : "password"}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      minLength={6}
+                      required
+                      autoComplete={view === "login" ? "current-password" : "new-password"}
+                    />
+                    <button type="button" className="ac-field-show" aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}>
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </span>
+                </label>
+              )}
+
+              {error && (
+                <p className="ac-auth-error" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <button className="ac-auth-primary" type="submit" disabled={busy !== null}>
+                {busy === "form" ? <span className="ac-auth-spin" aria-hidden /> : null}
+                {view === "login" ? "Log in" : view === "signup" ? "Create account" : view === "forgot" ? "Send reset link" : "Save password"}
+              </button>
+            </form>
+
+            <p className="ac-auth-switch">
+              {view === "login" && (
+                <>
+                  No account yet?{" "}
+                  <button className="ac-auth-link" onClick={() => go("signup")}>
+                    Sign up
                   </button>
-                )}
-
-                {error && (
-                  <p className="ac-slip-error" role="alert">
-                    {error}
-                  </p>
-                )}
-
-                <button className="ac-slip-go" type="submit" disabled={busy !== null}>
-                  {busy === "form" ? <span className="ac-slip-spin" aria-hidden /> : null}
-                  {view === "login" ? "Log in" : view === "signup" ? "Create my card" : view === "forgot" ? "Email me a link" : "Save password"}
+                </>
+              )}
+              {view === "signup" && (
+                <>
+                  Already have an account?{" "}
+                  <button className="ac-auth-link" onClick={() => go("login")}>
+                    Log in
+                  </button>
+                </>
+              )}
+              {view === "forgot" && (
+                <button className="ac-auth-link" onClick={() => go("login")}>
+                  Back to log in
                 </button>
-              </form>
-
-              <div className="ac-slip-foot">
-                {view === "login" && (
-                  <p>
-                    New here?{" "}
-                    <button className="ac-slip-text" onClick={() => go("signup")}>
-                      Get a library card
-                    </button>
-                  </p>
-                )}
-                {view === "signup" && (
-                  <p>
-                    Already have a card?{" "}
-                    <button className="ac-slip-text" onClick={() => go("login")}>
-                      Log in
-                    </button>
-                  </p>
-                )}
-                {view === "forgot" && (
-                  <p>
-                    <button className="ac-slip-text" onClick={() => go("login")}>
-                      Back to log in
-                    </button>
-                  </p>
-                )}
-                {withGoogle && (
-                  <p>
-                    <button className="ac-slip-text ac-slip-quiet" onClick={onGuest}>
-                      Continue as a guest instead
-                    </button>
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-        </div>
+              )}
+            </p>
+            {withGoogle && (
+              <button className="ac-auth-guest" onClick={onGuest}>
+                Continue as guest
+              </button>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
