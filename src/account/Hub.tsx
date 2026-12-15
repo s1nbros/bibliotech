@@ -46,19 +46,21 @@ export default function Hub(props: Props) {
         <div className="ac-stats">
           <div>
             <b>
-              <Icon name="flame" size={22} /> {liveStreak(reader)}
+              <Icon name="flame" size={20} />
+              {liveStreak(reader)}
             </b>
-            <span>day streak</span>
+            <span>Day streak</span>
           </div>
           <div>
             <b>Lv {level}</b>
             <span>
-              {into}/{need} XP
+              {into} / {need} XP
             </span>
           </div>
           <div>
             <b>
-              <Icon name="xp" size={22} /> {balance(reader)}
+              <Icon name="xp" size={20} />
+              {balance(reader)}
             </b>
             <span>XP to spend</span>
           </div>
