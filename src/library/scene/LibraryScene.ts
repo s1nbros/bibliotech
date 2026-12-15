@@ -4,6 +4,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
 import { makeStatue } from "./statues";
@@ -236,7 +237,21 @@ export type SceneCallbacks = {
   onShelfClick: (shelfId: string) => void;
   onBookClick: (shelfId: string, slot: number) => void;
   onHover: (info: { label: string; x: number; y: number } | null) => void;
+  /** The card reader on the reading desk was clicked. */
+  onReaderClick: () => void;
 };
+
+/** What the reader's library card shows when it is swiped in the room. */
+export type CardFace = { name: string; cardNo: string };
+export type ScanOutcome = "ok" | "already" | "error";
+
+/* The card reader's size on the desk, in metres */
+const READER_W = 0.34;
+const READER_D = 0.27;
+const READER_H = 0.065;
+const AMBER = new THREE.Color("#ffae3c");
+const GREEN = new THREE.Color("#63e08f");
+const RED = new THREE.Color("#ff5a4a");
 
 type Ease = (k: number) => number;
 const easeInOut: Ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
@@ -385,6 +400,19 @@ export class LibraryScene {
   private treeLights!: THREE.InstancedMesh;
   private treeLightBase: THREE.Color[] = [];
   private openBookMesh: THREE.Mesh | null = null;
+  /** The card reader on the reading desk, its glow over the pad and its little lamp. */
+  private reader: {
+    group: THREE.Group;
+    hit: THREE.Mesh;
+    glow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    sweep: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    lamp: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+    light: THREE.PointLight;
+    pending: boolean;
+    /** While a scan plays, the colour it settled on (it stops the idle pulse). */
+    flash: THREE.Color | null;
+  } | null = null;
+  private readerHovered = false;
   private beamMat: THREE.ShaderMaterial | null = null;
   private shelvesShown = false;
 
@@ -1487,6 +1515,269 @@ export class LibraryScene {
     return g;
   }
 
+  /**
+   * The library card reader: a walnut base, a brass frame and a dark glass
+   * pad (a model made with Higgsfield from the scan film). A simple stand-in
+   * shows until the model has loaded, or if it cannot be loaded.
+   */
+  private makeCardReader() {
+    const g = new THREE.Group();
+    g.name = "card-reader";
+    const stand = new THREE.Group();
+    const walnut = new THREE.MeshStandardMaterial({ color: "#5a3420", roughness: 0.55 });
+    const brass = new THREE.MeshStandardMaterial({ color: "#c79a4a", metalness: 0.9, roughness: 0.3 });
+    const glass = new THREE.MeshStandardMaterial({ color: "#0b0a09", metalness: 0.4, roughness: 0.12 });
+    const base = new THREE.Mesh(new THREE.BoxGeometry(READER_W, READER_H * 0.55, READER_D), walnut);
+    base.position.y = READER_H * 0.275;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(READER_W * 0.94, READER_H * 0.45, READER_D * 0.92), brass);
+    frame.position.y = READER_H * 0.775;
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(READER_W * 0.8, 0.004, READER_D * 0.74), glass);
+    pad.position.y = READER_H + 0.001;
+    stand.add(base, frame, pad);
+    g.add(stand);
+
+    // an invisible box to click on, the size of the whole device
+    const hit = new THREE.Mesh(
+      // generous, so the small device is easy to hit from across the room
+      new THREE.BoxGeometry(READER_W * 2, READER_H * 4, READER_D * 2),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    hit.position.y = READER_H;
+    g.add(hit);
+
+    // the glow over the glass, the scanning line and the indicator lamp
+    // a soft-edged pool of light, not a slab
+    const soft = document.createElement("canvas");
+    soft.width = soft.height = 128;
+    const sx = soft.getContext("2d")!;
+    const rg = sx.createRadialGradient(64, 64, 8, 64, 64, 64);
+    rg.addColorStop(0, "rgba(255,255,255,1)");
+    rg.addColorStop(0.55, "rgba(255,255,255,0.45)");
+    rg.addColorStop(1, "rgba(255,255,255,0)");
+    sx.fillStyle = rg;
+    sx.fillRect(0, 0, 128, 128);
+    const glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(READER_W * 0.85, READER_D * 0.75),
+      new THREE.MeshBasicMaterial({
+        color: AMBER,
+        map: new THREE.CanvasTexture(soft),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.y = READER_H + 0.006;
+    const sweep = new THREE.Mesh(
+      new THREE.PlaneGeometry(READER_W * 0.7, 0.012),
+      new THREE.MeshBasicMaterial({ color: "#fff3d6", transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    sweep.rotation.x = -Math.PI / 2;
+    sweep.position.y = READER_H + 0.008;
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.009, 16, 12), new THREE.MeshBasicMaterial({ color: AMBER }));
+    lamp.position.set(0, READER_H * 0.62, READER_D / 2 + 0.004);
+    const light = new THREE.PointLight(AMBER, 0, 0.9, 2);
+    light.position.set(0, READER_H + 0.08, 0.02);
+    g.add(glow, sweep, lamp, light);
+    this.reader = { group: g, hit, glow, sweep, lamp, light, pending: true, flash: null };
+
+    new GLTFLoader()
+      .loadAsync(`${this.assetBase}/card-reader.glb`)
+      .then((gltf) => {
+        if (this.disposed) return;
+        const model = gltf.scene;
+        // fit the model to the device's footprint, standing on the desk
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const k = READER_W / Math.max(size.x, 0.0001);
+        model.scale.setScalar(k);
+        box.setFromObject(model);
+        const c = box.getCenter(new THREE.Vector3());
+        model.position.set(-c.x, -box.min.y, -c.z);
+        model.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) {
+            m.castShadow = m.receiveShadow = true;
+            const mat = m.material as THREE.MeshStandardMaterial;
+            if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
+          }
+        });
+        const top = box.max.y - box.min.y;
+        // put the glow, the scanning line and the lamp on the model's own glass and front
+        glow.position.y = top + 0.003;
+        sweep.position.y = top + 0.005;
+        lamp.position.y = top * 0.45;
+        g.remove(stand);
+        g.add(model);
+        this.shadowsDirty = true;
+      })
+      .catch(() => {
+        /* the stand-in stays */
+      });
+    return g;
+  }
+
+  /** Whether the reader still has to check in today: the device glows amber until they do. */
+  setReaderPending(pending: boolean) {
+    if (!this.reader) return;
+    this.reader.pending = pending;
+    this.reader.lamp.material.color.copy(pending ? AMBER : GREEN);
+    this.reader.light.color.copy(pending ? AMBER : GREEN);
+    this.reader.glow.material.color.copy(pending ? AMBER : GREEN);
+  }
+
+  /** A library card with the reader's name and number, as a texture. */
+  private cardTexture(face: CardFace) {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 322;
+    const x = c.getContext("2d")!;
+    const grad = x.createLinearGradient(0, 0, 512, 322);
+    grad.addColorStop(0, "#1f5a3c");
+    grad.addColorStop(1, "#123726");
+    x.fillStyle = grad;
+    x.fillRect(0, 0, 512, 322);
+    x.strokeStyle = "#d6b36a";
+    x.lineWidth = 6;
+    x.strokeRect(12, 12, 488, 298);
+    // an open book
+    x.strokeStyle = "#e7c982";
+    x.lineWidth = 5;
+    x.beginPath();
+    x.moveTo(256, 70);
+    x.quadraticCurveTo(220, 52, 178, 60);
+    x.lineTo(178, 128);
+    x.quadraticCurveTo(220, 120, 256, 138);
+    x.quadraticCurveTo(292, 120, 334, 128);
+    x.lineTo(334, 60);
+    x.quadraticCurveTo(292, 52, 256, 70);
+    x.lineTo(256, 138);
+    x.stroke();
+    x.fillStyle = "#f3e6c4";
+    x.textAlign = "left";
+    x.font = "600 30px Georgia, serif";
+    x.fillText(face.name.slice(0, 24), 40, 200);
+    x.font = "500 22px ui-monospace, Menlo, monospace";
+    x.fillStyle = "#d6b36a";
+    x.fillText(face.cardNo, 40, 234);
+    // barcode
+    let bx = 40;
+    let seed = [...face.cardNo].reduce((a, ch) => a + ch.charCodeAt(0), 7);
+    x.fillStyle = "#e7c982";
+    while (bx < 470) {
+      seed = (seed * 9301 + 49297) % 233280;
+      const w = 2 + Math.floor((seed / 233280) * 5);
+      x.fillRect(bx, 254, w, 40);
+      bx += w + 3;
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  /**
+   * Checks the reader in at the desk: the camera sits down at the reading
+   * desk, the card glides onto the reader's glass, a line of light reads it,
+   * and the lamp turns green (or red if the check-in failed). Then back to
+   * the hall. `result` is the check-in itself, running meanwhile.
+   */
+  async scanCard(face: CardFace, result: Promise<ScanOutcome>, onRead?: (o: ScanOutcome) => void) {
+    const r = this.reader;
+    if (!r || this.mode !== "hall") return;
+    this.mode = "busy";
+    this.readerHovered = false;
+    this.cb.onHover(null);
+    this.setHoveredCase(null);
+    this.setHoveredBook(null);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const sp = reduced ? 0.35 : 1;
+
+    r.group.updateWorldMatrix(true, false);
+    const at = r.group.getWorldPosition(new THREE.Vector3());
+    const top = r.glow.position.y * r.group.getWorldScale(new THREE.Vector3()).y;
+    const camGo = this.moveCamera(at.clone().add(new THREE.Vector3(-0.12, 0.62, 0.78)), at.clone().add(new THREE.Vector3(0, 0.03, 0)), 42, 1700 * sp);
+
+    // the card: a thin slab with the reader's face on top
+    const faceMat = new THREE.MeshStandardMaterial({ map: this.cardTexture(face), roughness: 0.35, metalness: 0.1 });
+    const edge = new THREE.MeshStandardMaterial({ color: "#123726", roughness: 0.5 });
+    const card = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.003, 0.126), [edge, edge, faceMat, edge, edge, edge]);
+    card.castShadow = true;
+    const qDesk = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r.group.rotation.y, 0));
+    const qTilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.9, -0.5, 0.25));
+    const start = at.clone().add(new THREE.Vector3(0.3, 0.42, 0.42));
+    const hover = at.clone().add(new THREE.Vector3(0, top + 0.09, 0));
+    const rest = at.clone().add(new THREE.Vector3(0, top + 0.012, 0));
+    card.position.copy(start);
+    card.quaternion.copy(qTilt);
+    card.scale.setScalar(0.001);
+    this.scene.add(card);
+
+    await new Promise((res) => setTimeout(res, 700 * sp));
+    await this.tween(900 * sp, (k) => {
+      card.scale.setScalar(Math.max(0.001, Math.min(1, k * 2)));
+      const mid = start.clone().lerp(hover, 0.5).setY(Math.max(start.y, hover.y) + 0.12);
+      const a = start.clone().lerp(mid, k);
+      const b = mid.clone().lerp(hover, k);
+      card.position.copy(a.lerp(b, k));
+      card.quaternion.slerpQuaternions(qTilt, qDesk, k);
+    });
+    await camGo;
+    await this.tween(380 * sp, (k) => card.position.lerpVectors(hover, rest, k));
+
+    // read it: a line of light passes over the glass until the check-in answers
+    r.flash = new THREE.Color("#ffe1a8");
+    r.glow.material.color.copy(r.flash);
+    let reading = true;
+    const sweepOnce = () =>
+      this.tween(650 * sp, (k) => {
+        r.sweep.position.z = (k - 0.5) * READER_D * 0.6;
+        r.sweep.material.opacity = Math.sin(k * Math.PI) * 0.55;
+        r.glow.material.opacity = 0.1 + Math.sin(k * Math.PI) * 0.08;
+      });
+    const sweeping = (async () => {
+      do await sweepOnce();
+      while (reading);
+    })();
+    const outcome = await Promise.all([result.catch(() => "error" as ScanOutcome), new Promise((res) => setTimeout(res, 1400 * sp))]).then(([o]) => o);
+    reading = false;
+    await sweeping;
+
+    onRead?.(outcome);
+    const done = outcome === "error" ? RED : GREEN;
+    r.flash = done.clone();
+    r.glow.material.color.copy(done);
+    r.lamp.material.color.copy(done);
+    r.light.color.copy(done);
+    await this.tween(420 * sp, (k) => {
+      r.glow.material.opacity = 0.28 * Math.sin(k * Math.PI * 0.5);
+      r.light.intensity = 0.55 * k;
+      card.position.y = rest.y + 0.03 * k;
+    });
+    await new Promise((res) => setTimeout(res, 900 * sp));
+
+    // the card lifts away, the glass goes quiet
+    const lifted = card.position.clone();
+    const away = lifted.clone().add(new THREE.Vector3(0.25, 0.45, 0.35));
+    await this.tween(700 * sp, (k) => {
+      card.position.lerpVectors(lifted, away, k);
+      card.quaternion.slerpQuaternions(qDesk, qTilt, k);
+      card.scale.setScalar(Math.max(0.001, 1 - k));
+      r.glow.material.opacity = 0.28 * (1 - k);
+      r.light.intensity = 0.55 * (1 - k);
+    });
+    this.scene.remove(card);
+    card.geometry.dispose();
+    faceMat.map?.dispose();
+    faceMat.dispose();
+    edge.dispose();
+    r.flash = null;
+    if (outcome === "error") this.setReaderPending(r.pending);
+    else this.setReaderPending(false);
+    await this.focusHall();
+  }
+
   /** A ginger cat asleep on the corner of the desk (the "library cat" gift). */
   private makeCat() {
     const g = new THREE.Group();
@@ -1658,6 +1949,12 @@ export class LibraryScene {
     g.add(ink, quill);
 
     g.add(this.makeCat());
+
+    // the library card reader, front right, where a reader sits down to check in
+    const reader = this.makeCardReader();
+    reader.position.set(0.78, DESK_H + 0.045, 0.42);
+    reader.rotation.y = -0.18;
+    g.add(reader);
 
     // the reader's chair
     const chair = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.55), legMat);
@@ -2514,6 +2811,10 @@ export class LibraryScene {
       const hitBook = this.raycaster.intersectObjects(this.focusedCase.books, false)[0];
       if (hitBook) return { book: hitBook.object as THREE.Mesh, rec: this.focusedCase };
     }
+    if (this.mode === "hall" && this.reader) {
+      const hitReader = this.raycaster.intersectObject(this.reader.hit, false)[0];
+      if (hitReader) return { device: true as const };
+    }
     if (this.mode === "hall" || this.mode === "shelf") {
       const hits = this.raycaster.intersectObjects(
         this.cases.map((c) => c.hit),
@@ -2557,7 +2858,17 @@ export class LibraryScene {
       return;
     }
     const hit = this.pick(e.clientX, e.clientY);
-    if (hit?.book) {
+    this.readerHovered = Boolean(hit && "device" in hit);
+    if (hit && "device" in hit) {
+      this.setHoveredBook(null);
+      this.setHoveredCase(null);
+      this.cb.onHover({
+        label: this.reader?.pending ? "Card reader · scan your library card for today" : "Card reader · you've checked in today",
+        x: e.clientX,
+        y: e.clientY,
+      });
+      this.renderer.domElement.style.cursor = "pointer";
+    } else if (hit?.book) {
       this.setHoveredBook(hit.book);
       this.setHoveredCase(null);
       const data = hit.book.userData as BookData;
@@ -2597,7 +2908,11 @@ export class LibraryScene {
     }
     if (this.mode !== "hall" && this.mode !== "shelf") return;
     const hit = this.pick(e.clientX, e.clientY);
-    if (hit?.book) {
+    if (hit && "device" in hit) {
+      this.readerHovered = false;
+      this.cb.onHover(null);
+      this.cb.onReaderClick();
+    } else if (hit?.book) {
       const data = hit.book.userData as BookData;
       this.cb.onBookClick(data.shelfId, data.slot);
     } else if (hit?.rec) {
@@ -2607,6 +2922,7 @@ export class LibraryScene {
   };
 
   private onPointerLeave = () => {
+    this.readerHovered = false;
     this.cb.onHover(null);
     this.setHoveredCase(null);
     this.setHoveredBook(null);
@@ -2704,6 +3020,20 @@ export class LibraryScene {
         else still.push(tw);
       }
       this.tweens = still;
+    }
+
+    // the card reader breathes amber until the reader has checked in today
+    if (this.reader && !this.reader.flash) {
+      const r = this.reader;
+      const lift = this.readerHovered ? 0.12 : 0;
+      if (r.pending) {
+        const p = 0.5 + 0.5 * Math.sin(t * 2.4);
+        r.glow.material.opacity = 0.05 + 0.1 * p + lift * 0.6;
+        r.light.intensity = 0.15 + 0.25 * p + lift;
+      } else {
+        r.glow.material.opacity = lift * 0.4;
+        r.light.intensity = 0.08 + lift * 0.5;
+      }
     }
 
     for (const rec of this.cases) {

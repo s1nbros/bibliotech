@@ -6,13 +6,14 @@ import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./
 import { deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
-import { Icon } from "../ui/Icon";
 import Welcome from "../account/Welcome";
 import AuthDialog from "../account/AuthDialog";
 import Hub, { type HubTab } from "../account/Hub";
 import { useReader } from "../account/useReader";
-import { balance, liveStreak } from "../account/service";
-import { levelFor, today } from "../account/gifts";
+import { liveStreak, type ScanResult } from "../account/service";
+import { beep } from "../account/Hub";
+import type { ScanOutcome } from "./scene/LibraryScene";
+import { today } from "../account/gifts";
 
 const ASSETS = "/assets/library";
 
@@ -92,7 +93,8 @@ export default function LibraryApp() {
   const [auth, setAuth] = useState<"login" | "signup" | "reset" | null>(null);
   const [hub, setHub] = useState<HubTab | null>(null);
   const [night, setNight] = useState(() => stored("bt-night") === "1");
-  const [checkinHidden, setCheckinHidden] = useState(() => stored("bt-checkin-hidden") === today());
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [toast, setToast] = useState<{ title: string; sub?: string; bad?: boolean } | null>(null);
   const { reader, refresh, scan, buy, signOut, linkReturn, clearLinkReturn } = useReader();
   // back from a password reset email: ask for the new password; back from a failed sign-in: say why
   useEffect(() => {
@@ -148,6 +150,57 @@ export default function LibraryApp() {
     setMoving(false);
   }, []);
 
+  // Checking in at the card reader on the reading desk
+  const latest = useRef({ scan, reader });
+  latest.current = { scan, reader };
+  const scanInRoom = useCallback(async () => {
+    const scene = sceneRef.current;
+    const { scan, reader } = latest.current;
+    if (!scene || !reader || state.current.moving) return;
+    setHub(null);
+    if (state.current.mode.name !== "hall") await goHall();
+    if (reader.lastVisit === today()) {
+      setToast({ title: "You're checked in for today", sub: `Come back tomorrow to make it ${liveStreak(reader) + 1} days in a row.` });
+      return;
+    }
+    setMoving(true);
+    let res: ScanResult | null = null;
+    let err: string | null = null;
+    const outcome: Promise<ScanOutcome> = scan().then(
+      (r) => {
+        res = r;
+        return r.already ? "already" : "ok";
+      },
+      (e: unknown) => {
+        err = e instanceof Error ? e.message : "The reader couldn't read the card. Try again.";
+        return "error";
+      },
+    );
+    await scene.scanCard({ name: reader.displayName, cardNo: reader.cardNo }, outcome, (o) => beep(o !== "error"));
+    setMoving(false);
+    const r = res as ScanResult | null;
+    if (err) setToast({ title: "The card wasn't read", sub: err, bad: true });
+    else if (r && !r.already)
+      setToast({
+        title: `Welcome in! +${r.gained} XP`,
+        sub: r.streak === 1 ? "Day one of a new streak." : `That's ${r.streak} days in a row.${r.streak % 7 === 0 ? " Seventh-day bonus!" : ""}`,
+      });
+    else setToast({ title: "You're checked in for today" });
+  }, [goHall]);
+  const scanInRoomRef = useRef(scanInRoom);
+  scanInRoomRef.current = scanInRoom;
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // the reader on the desk glows until today's check-in
+  useEffect(() => {
+    if (ready) sceneRef.current?.setReaderPending(reader?.lastVisit !== today());
+  }, [reader, ready]);
+
   // Build the 3D room once, on the client only.
   useEffect(() => {
     let cancelled = false;
@@ -179,6 +232,9 @@ export default function LibraryApp() {
               else setModal({ kind: "name-book", shelfId, slot });
             },
             onHover: setHover,
+            onReaderClick: () => {
+              if (state.current.mode.name === "hall") void scanInRoomRef.current();
+            },
           },
           ASSETS,
         );
@@ -402,80 +458,21 @@ export default function LibraryApp() {
     }
   };
 
-  const totalNamed = books.length;
   const showIntro = welcome || mode.name === "intro";
-  const scannedToday = reader?.lastVisit === today();
-  const streak = reader ? liveStreak(reader) : 0;
-  const lvl = levelFor(reader?.xp ?? 0);
 
   return (
     <div className="bt-root">
       <div ref={mountRef} className="bt-stage" />
       <div className="bt-vignette" aria-hidden />
 
-      {!showIntro && !readerOpen && (
-        <header className="bt-topbar">
-          <button className="bt-brand" onClick={() => void goHall()} aria-label="Back to the reading hall">
-            <img src={`${ASSETS}/logo.png`} alt="" />
-            <span>
-              <strong>Bibliotech</strong>
-              <em>Winter reading room</em>
-            </span>
+      {/* the room keeps only the bookcases and the reader's profile on screen; streak, XP and log out live in the profile */}
+      {!showIntro && !readerOpen && reader && (
+        <header className="bt-topbar bt-topbar-min">
+          <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your profile: library card, gifts, friends and log out">
+            <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
+            <span className="ac-chip-label">{reader.guest ? "Guest" : reader.displayName.split(" ")[0]}</span>
           </button>
-          <div className="ac-topright">
-            <div className="bt-count">
-              {totalNamed} {totalNamed === 1 ? "book" : "books"}
-            </div>
-            {reader && (
-              <>
-                <button
-                  className={`ac-chip ${scannedToday ? "is-hot" : "is-cold"}`}
-                  onClick={() => setHub("card")}
-                  title={scannedToday ? "Checked in today" : "Scan your card to keep the streak"}
-                >
-                  <Icon name="flame" />
-                  {streak}
-                  <small className="ac-chip-label">{streak === 1 ? "day" : "days"}</small>
-                </button>
-                <button className="ac-chip" onClick={() => setHub("gifts")} title={`${balance(reader)} XP to spend in the gift shop`}>
-                  <Icon name="xp" />
-                  Lv {lvl.level}
-                  <small className="ac-chip-label">{reader.xp} XP</small>
-                </button>
-                <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your library card, gifts and friends">
-                  <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
-                  <span className="ac-chip-label">{reader.guest ? "Guest" : reader.displayName.split(" ")[0]}</span>
-                </button>
-                <button className="ac-chip ac-logout" onClick={() => void logOut()} title="Log out" aria-label="Log out">
-                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4" />
-                  </svg>
-                </button>
-              </>
-            )}
-          </div>
         </header>
-      )}
-
-      {mode.name === "hall" && ready && !welcome && reader && !scannedToday && !checkinHidden && !hub && (
-        <div className="ac-checkin" role="status">
-          <span>
-            <Icon name="ticket" size={26} /> You haven't scanned your library card today. <b>Keep your {streak > 0 ? `${streak}-day ` : ""}streak</b>
-          </span>
-          <button className="ac-btn ac-btn-primary ac-btn-sm" onClick={() => setHub("card")}>
-            Scan card
-          </button>
-          <button
-            className="ac-x"
-            aria-label="Hide for today"
-            onClick={() => {
-              setCheckinHidden(true);
-              store("bt-checkin-hidden", today());
-            }}
-          >
-            ×
-          </button>
-        </div>
       )}
 
       {mode.name === "hall" && ready && (
@@ -563,6 +560,48 @@ export default function LibraryApp() {
         </section>
       )}
 
+      {confirmLogout && reader && (
+        <div className="ac-modal-wrap ac-auth-wrap" onClick={() => setConfirmLogout(false)}>
+          <div
+            className="ac-auth ac-confirm"
+            role="alertdialog"
+            aria-modal
+            aria-labelledby="ac-confirm-title"
+            aria-describedby="ac-confirm-text"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.key === "Escape" && setConfirmLogout(false)}
+          >
+            <h2 id="ac-confirm-title">Log out?</h2>
+            <p id="ac-confirm-text" className="ac-auth-sub">
+              {reader.guest
+                ? "Your guest card, streak and books stay saved in this browser for next time."
+                : "Your streak, XP and friends are saved to your account. Log in again to pick up where you left off."}
+            </p>
+            <div className="ac-confirm-actions">
+              <button className="ac-auth-secondary" onClick={() => setConfirmLogout(false)} autoFocus>
+                Cancel
+              </button>
+              <button
+                className="ac-auth-primary"
+                onClick={() => {
+                  setConfirmLogout(false);
+                  void logOut();
+                }}
+              >
+                Log out
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className={`bt-toast ${toast.bad ? "is-bad" : ""}`} role="status" onClick={() => setToast(null)}>
+          <strong>{toast.title}</strong>
+          {toast.sub && <span>{toast.sub}</span>}
+        </div>
+      )}
+
       {hover && !readerOpen && !modal && (
         <div className="bt-tip" style={{ left: hover.x, top: hover.y }}>
           {hover.label}
@@ -588,7 +627,7 @@ export default function LibraryApp() {
           progress={progress}
           onEnter={enter}
           onAuth={setAuth}
-          onSignOut={() => void logOut()}
+          onSignOut={() => setConfirmLogout(true)}
         />
       )}
 
@@ -613,13 +652,13 @@ export default function LibraryApp() {
           reader={reader}
           onTab={setHub}
           onClose={() => setHub(null)}
-          scan={scan}
+          onScanInRoom={() => void scanInRoom()}
           buy={buy}
           onAuth={(t) => {
             setHub(null);
             setAuth(t);
           }}
-          onSignOut={() => void logOut()}
+          onSignOut={() => setConfirmLogout(true)}
           night={night}
           onNight={toggleNight}
         />

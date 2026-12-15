@@ -12,9 +12,10 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 - While writing, a Word-style ribbon gives paragraph styles, fonts and sizes, bold / italic / underline / strikethrough, superscript and subscript, text colour and highlight, lists, indents, alignment, links, tables, pictures and a word count.
 - **Files** in the open book lists every uploaded file with its pages; delete one and all its pages go with it.
 - A welcome page introduces the site, with log in, sign up, or "continue as a guest". The log-out button (top right, or in the card panel) works for guests too and returns to the welcome page; a guest's card stays in the browser.
-- **Library card**: scan it once a day at the door (a short film of the card going onto the reader plays while it is read) to keep a daily streak and earn XP (more for longer streaks, a bonus every 7th day). Spend XP in the gift shop on things that change the room: a library cat, candlelight, gilded spines, a winter night, four more bookcases.
+- **Library card**: scan it once a day at the card reader on the reading desk in the room (it glows amber until you have checked in; click it, or use "Scan at the reading desk" in your profile, and your card glides onto the glass and the lamp turns green) to keep a daily streak and earn XP (more for longer streaks, a bonus every 7th day). Spend XP in the gift shop on things that change the room: a library cat, candlelight, gilded spines, a winter night, four more bookcases.
 - **Friends**: add friends by username or library card number, accept requests, and compare streaks.
-- Icons and the scan film are generated art in `public/assets/icons` and `public/assets/library`; the site uses no emoji.
+- Icons, the scan film and the card reader's 3D model (`public/assets/library/card-reader.glb`, made with Higgsfield from a frame of the scan film) are generated art in `public/assets/icons` and `public/assets/library`; the site uses no emoji.
+- The room screen shows only the room, your profile button and the bookcases; streak, XP, gifts, friends and log out are in the profile.
 - Books and uploads are stored privately in the browser (IndexedDB). Accounts keep the card, streak, XP, gifts and friends online.
 
 ## Run locally

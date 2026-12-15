@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { account, accountsEnabled, balance, liveStreak, type Friend, type Reader, type ScanResult } from "./service";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { account, accountsEnabled, balance, liveStreak, type Friend, type Reader } from "./service";
 import { CardFace } from "./LibraryCard";
 import { Icon } from "../ui/Icon";
 import { GIFTS, addDays, levelFor, today, type GiftId } from "./gifts";
@@ -11,7 +11,8 @@ type Props = {
   reader: Reader;
   onTab: (t: HubTab) => void;
   onClose: () => void;
-  scan: () => Promise<ScanResult>;
+  /** Close the drawer and check in at the card reader on the reading desk. */
+  onScanInRoom: () => void;
   buy: (g: GiftId) => Promise<void>;
   onAuth: (tab: "login" | "signup") => void;
   onSignOut: () => void;
@@ -127,7 +128,7 @@ export default function Hub(props: Props) {
 /* The library card and the reader at the door                         */
 /* ------------------------------------------------------------------ */
 
-function beep(ok: boolean) {
+export function beep(ok: boolean) {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new Ctx();
@@ -151,66 +152,9 @@ function beep(ok: boolean) {
   }
 }
 
-function CardTab({ reader, scan }: Props) {
+function CardTab({ reader, onScanInRoom }: Props) {
   const day = today();
   const scannedToday = reader.lastVisit === day;
-  const [phase, setPhase] = useState<"idle" | "scanning" | "done">(scannedToday ? "done" : "idle");
-  const [result, setResult] = useState<ScanResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const timer = useRef<number | undefined>(undefined);
-  const filmTimer = useRef<number | undefined>(undefined);
-  const video = useRef<HTMLVideoElement>(null);
-  // the scan film plays over the reader while the card is read; it is skipped for reduced motion
-  const [film, setFilm] = useState<"off" | "on" | "fading">("off");
-  const [filmBroken, setFilmBroken] = useState(false);
-  useEffect(
-    () => () => {
-      window.clearTimeout(timer.current);
-      window.clearTimeout(filmTimer.current);
-    },
-    [],
-  );
-
-  const doScan = async () => {
-    if (phase === "scanning") return;
-    setError(null);
-    setPhase("scanning");
-    const started = performance.now();
-    const still = filmBroken || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    let playing = false;
-    if (!still && video.current) {
-      const v = video.current;
-      v.currentTime = 0;
-      setFilm("on");
-      playing = await v.play().then(
-        () => true,
-        () => false,
-      );
-      if (!playing) setFilm("off");
-    }
-    try {
-      const res = await scan();
-      // let the film reach the moment the reader turns green (about 4.3 s in)
-      const wait = Math.max(0, (playing ? 4300 : 1500) - (performance.now() - started));
-      timer.current = window.setTimeout(() => {
-        setResult(res);
-        setPhase("done");
-        beep(true);
-        if (playing) {
-          filmTimer.current = window.setTimeout(() => {
-            setFilm("fading");
-            filmTimer.current = window.setTimeout(() => setFilm("off"), 700);
-          }, 1000);
-        }
-      }, wait);
-    } catch (e) {
-      setFilm("off");
-      video.current?.pause();
-      setPhase("idle");
-      beep(false);
-      setError(e instanceof Error ? e.message : "The reader couldn't read the card.");
-    }
-  };
 
   // the last ten weeks, a column per week, Monday at the top
   const visits = new Set(reader.visits);
@@ -224,75 +168,31 @@ function CardTab({ reader, scan }: Props) {
 
   return (
     <div className="ac-cardtab">
-      <div className={`ac-scanner is-${phase}`}>
-        <div className="ac-scanner-card">
-          <CardFace reader={reader} compact />
-        </div>
-        <div className="ac-reader" aria-hidden>
-          <div className="ac-reader-glass">
-            <span className="ac-laser" />
-          </div>
-          <span className="ac-led" />
-          <span className="ac-reader-label">Bibliotech · entrance</span>
-        </div>
-        {!filmBroken && (
-          <video
-            ref={video}
-            className={`ac-scan-film is-${film}`}
-            muted
-            playsInline
-            preload="auto"
-            poster="/assets/library/scan-poster.jpg"
-            aria-hidden
-          >
-            <source src="/assets/library/scan.webm" type="video/webm" />
-            <source src="/assets/library/scan.mp4" type="video/mp4" onError={() => setFilmBroken(true)} />
-          </video>
-        )}
+      <div className="ac-cardtab-face">
+        <CardFace reader={reader} compact />
       </div>
 
       <div className="ac-scan-status" aria-live="polite">
-        {phase === "done" ? (
-          result && !result.already ? (
-            <>
-              <strong>Welcome in! +{result.gained} XP</strong>
-              <span>
-                {result.streak === 1 ? "Day one of a new streak." : `That's ${result.streak} days in a row.`}
-                {result.streak % 7 === 0 && " Seventh-day bonus!"}
-              </span>
-            </>
-          ) : (
-            <>
-              <strong>You're checked in for today ✓</strong>
-              <span>Come back tomorrow to make it {streak + 1} days in a row.</span>
-            </>
-          )
-        ) : phase === "scanning" ? (
+        {scannedToday ? (
           <>
-            <strong>Reading your card…</strong>
-            <span>Hold still</span>
+            <strong>You're checked in for today</strong>
+            <span>Come back tomorrow to make it {streak + 1} days in a row.</span>
           </>
         ) : (
           <>
             <strong>{streak ? `Keep your ${streak}-day streak going` : "Check in for today"}</strong>
-            <span>Scan your card once a day to earn XP.</span>
+            <span>Scan your card at the reader on the reading desk, once a day, to earn XP.</span>
           </>
         )}
       </div>
-      {error && (
-        <p className="ac-error" role="alert">
-          {error}
-        </p>
-      )}
-      <button className="ac-btn ac-btn-primary ac-btn-block ac-btn-lg" onClick={() => void doScan()} disabled={phase !== "idle"}>
-        {phase === "scanning" ? <span className="ac-spin" aria-hidden /> : <span aria-hidden>⌁</span>}
-        {phase === "done" ? "Checked in today" : phase === "scanning" ? "Scanning…" : "Scan my card"}
+      <button className="ac-btn ac-btn-primary ac-btn-block ac-btn-lg" onClick={onScanInRoom} disabled={scannedToday}>
+        {scannedToday ? "Checked in today" : "Scan at the reading desk"}
       </button>
 
       <h4 className="ac-h4">This week</h4>
       <div className="ac-week">
         {lastSeven.map((d) => {
-          const on = visits.has(d) || (d === day && phase === "done");
+          const on = visits.has(d);
           const wd = new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekday: "narrow" });
           return (
             <div key={d} className={`ac-day ${on ? "is-on" : ""} ${d === day ? "is-today" : ""}`}>
@@ -308,7 +208,7 @@ function CardTab({ reader, scan }: Props) {
         {weeks.map((w, i) => (
           <div key={i} className="ac-heat-col">
             {w.map((d) => (
-              <span key={d} className={`${visits.has(d) || (d === day && phase === "done") ? "is-on" : ""} ${d > day ? "is-future" : ""}`} title={d} />
+              <span key={d} className={`${visits.has(d) ? "is-on" : ""} ${d > day ? "is-future" : ""}`} title={d} />
             ))}
           </div>
         ))}
