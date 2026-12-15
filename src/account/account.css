@@ -2214,3 +2214,356 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ================================================================== */
+/* Log in / sign up: a reader's index card                             */
+/* Manila card, a red header rule, blue ruled lines for the fields.    */
+/* ================================================================== */
+.ac-slip-wrap {
+  overflow-y: auto;
+}
+.ac-slip {
+  --slip-paper: #ede1c3;
+  --slip-ink: #2a1c12;
+  --slip-soft: #6b5843;
+  --slip-rule: #9fb3cd;
+  --slip-red: #b03a32;
+  --slip-blue: #22355e;
+  --slip-walnut: #3a2618;
+  position: relative;
+  width: min(440px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  border-radius: 5px;
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(255, 252, 240, 0.55), transparent 60%),
+    radial-gradient(90% 70% at 100% 100%, rgba(150, 110, 60, 0.16), transparent 70%),
+    var(--slip-paper);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.5) inset,
+    0 2px 3px rgba(0, 0, 0, 0.25),
+    0 30px 80px rgba(0, 0, 0, 0.55);
+  color: var(--slip-ink);
+  font-family: var(--ui);
+  text-align: left;
+  user-select: text;
+  animation: ac-slip-in 0.38s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes ac-slip-in {
+  from {
+    transform: translateY(18px) rotate(-1.2deg);
+    opacity: 0;
+  }
+}
+.ac-slip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 12px 26px;
+  border-bottom: 2px solid var(--slip-red);
+}
+.ac-slip-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--slip-walnut);
+}
+.ac-slip-mark img {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.ac-slip-x {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--slip-soft) !important;
+  cursor: pointer;
+}
+.ac-slip-x:hover {
+  background: rgba(58, 38, 24, 0.08);
+  color: var(--slip-ink) !important;
+}
+.ac-slip-body {
+  padding: 22px 26px 22px;
+}
+.ac-slip h2 {
+  margin: 0;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 31px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--slip-ink);
+}
+.ac-slip-sub {
+  margin: 6px 0 20px;
+  font-family: "Crimson Pro", Georgia, serif;
+  font-size: 16.5px;
+  line-height: 1.45;
+  color: var(--slip-soft);
+}
+
+.ac-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: 48px;
+  border: 1px solid #cfc3a8;
+  border-radius: 6px;
+  background: #fff;
+  color: #1f1f1f !important;
+  font-family: var(--ui) !important;
+  font-size: 15px !important;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.ac-google:hover:not(:disabled) {
+  background: #f8f6f1;
+  border-color: #b9ab8c;
+}
+.ac-google:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+.ac-slip-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 4px;
+  font-family: "Crimson Pro", Georgia, serif;
+  font-style: italic;
+  font-size: 15px;
+  color: var(--slip-soft);
+}
+.ac-slip-or::before,
+.ac-slip-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(58, 38, 24, 0.22);
+}
+
+.ac-slip-form {
+  display: grid;
+  gap: 4px;
+}
+.ac-line {
+  display: grid;
+  padding-top: 12px;
+}
+.ac-line > span:first-child {
+  font-family: "Crimson Pro", Georgia, serif;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--slip-soft);
+}
+.ac-line-field {
+  display: flex;
+  align-items: center;
+}
+.ac-line input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1.5px solid var(--slip-rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--slip-blue);
+  font: 500 16px var(--ui);
+  outline: none;
+  transition: border-color 0.15s;
+}
+.ac-line input::placeholder {
+  color: rgba(34, 53, 94, 0.32);
+}
+.ac-line input:focus {
+  border-bottom-color: var(--slip-blue);
+  box-shadow: 0 1px 0 var(--slip-blue);
+}
+.ac-line-field input {
+  padding-right: 56px;
+}
+.ac-line-show {
+  margin-left: -54px;
+  width: 54px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--slip-soft) !important;
+  font-family: var(--ui) !important;
+  font-size: 13px !important;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ac-line small {
+  margin-top: 5px;
+  font-size: 12.5px;
+  color: var(--slip-soft);
+}
+
+.ac-slip-text {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--slip-blue) !important;
+  font-family: var(--ui) !important;
+  font-size: 14px !important;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(34, 53, 94, 0.35);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ac-slip-text:hover {
+  text-decoration-color: currentColor;
+}
+.ac-slip-forgot {
+  justify-self: end;
+  margin-top: 10px;
+  font-size: 13.5px !important;
+}
+.ac-slip-quiet {
+  color: var(--slip-soft) !important;
+  font-weight: 500;
+}
+
+.ac-slip-error {
+  margin: 12px 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--slip-red);
+  font-size: 14px;
+  line-height: 1.45;
+  color: #7e1f1a;
+}
+
+.ac-slip-go {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 50px;
+  margin-top: 18px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--slip-walnut);
+  color: #f4e7c9 !important;
+  font-family: var(--ui) !important;
+  font-size: 15.5px !important;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.3);
+  transition: background 0.15s, transform 0.1s;
+}
+.ac-slip-go:hover:not(:disabled) {
+  background: #4b3220;
+}
+.ac-slip-go:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.ac-slip-go:disabled {
+  opacity: 0.75;
+  cursor: progress;
+}
+.ac-slip-spin {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ac-spin 0.8s linear infinite;
+}
+.ac-google .ac-slip-spin {
+  color: #4285f4;
+}
+
+.ac-slip-foot {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px dashed rgba(58, 38, 24, 0.25);
+  text-align: center;
+  font-size: 14px;
+  color: var(--slip-soft);
+}
+.ac-slip-foot p {
+  margin: 0;
+}
+
+.ac-slip-note {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  font-family: "Crimson Pro", Georgia, serif;
+  font-size: 17px;
+  line-height: 1.5;
+  color: var(--slip-soft);
+}
+.ac-slip-note p {
+  margin: 0;
+}
+.ac-slip-note b {
+  color: var(--slip-blue);
+  word-break: break-all;
+}
+
+.ac-slip :focus-visible {
+  outline: 2px solid var(--slip-blue);
+  outline-offset: 2px;
+}
+.ac-slip .ac-line input:focus-visible {
+  outline: none;
+}
+
+/* Phones: the card slides up from the bottom and fills the width */
+@media (max-width: 560px) {
+  .ac-slip-wrap {
+    align-items: end;
+    padding: 0;
+  }
+  .ac-slip {
+    width: 100%;
+    max-height: 94dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation-name: ac-slip-up;
+  }
+  .ac-slip-head {
+    padding: 12px 10px 10px 20px;
+  }
+  .ac-slip-body {
+    padding: 18px 20px 20px;
+  }
+  .ac-slip h2 {
+    font-size: 28px;
+  }
+  .ac-slip-sub {
+    margin-bottom: 16px;
+  }
+}
+@keyframes ac-slip-up {
+  from {
+    transform: translateY(40px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ac-slip {
+    animation: none;
+  }
+}

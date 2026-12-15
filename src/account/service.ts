@@ -1,11 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { GIFTS, addDays, today, visitXp, type GiftId } from "./gifts";
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./config";
 
 /* ------------------------------------------------------------------ */
 /* Readers, library cards, streaks and friends.                        */
 /*                                                                     */
-/* With a Supabase project configured (VITE_SUPABASE_URL and           */
-/* VITE_SUPABASE_ANON_KEY), readers sign up and their card, streak,    */
+/* With a Supabase project configured (src/account/config.ts, or      */
+/* VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY), readers sign up      */
+/* with an email or Google, and their card, streak,                    */
 /* XP, gifts and friends live online. Without one, or before signing   */
 /* in, a guest card is kept in this browser.                           */
 /* ------------------------------------------------------------------ */
@@ -42,8 +44,28 @@ export type Friend = {
 
 export type ScanResult = { already: boolean; gained: number; streak: number };
 
-const URL_ = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
-const KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+const URL_ = ((import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || SUPABASE_URL.trim()).replace(/\/+$/, "");
+const KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || SUPABASE_PUBLISHABLE_KEY.trim();
+
+/* What a sign-in link (Google, a confirmation or a password reset email)
+   brought back in the address. Read once, before the client tidies the
+   address away. */
+function readReturn() {
+  if (typeof window === "undefined") return { recovery: false, error: null as string | null };
+  const q = new URLSearchParams(window.location.search);
+  const h = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const get = (k: string) => h.get(k) ?? q.get(k);
+  const raw = get("error_description") ?? get("error");
+  const error = raw ? raw.replace(/\+/g, " ") : null;
+  if (error) {
+    // nothing for the client to pick up: clear the error out of the address
+    const url = new URL(window.location.href);
+    ["error", "error_code", "error_description", "sb"].forEach((k) => url.searchParams.delete(k));
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }
+  return { recovery: get("type") === "recovery", error };
+}
+const returned = readReturn();
 
 /** Whether accounts are switched on for this site. */
 export const accountsEnabled = Boolean(URL_ && KEY);
@@ -56,6 +78,16 @@ function sb() {
     createClient(URL_!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } }),
   );
   return client;
+}
+
+let google: Promise<boolean> | null = null;
+/** Whether Google sign-in is switched on in the Supabase project (assumed so if the check itself fails). */
+function googleEnabled() {
+  google ??= fetch(`${URL_}/auth/v1/settings`, { headers: { apikey: KEY! } })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((s: { external?: Record<string, boolean> } | null) => (s?.external ? Boolean(s.external.google) : true))
+    .catch(() => true);
+  return google;
 }
 
 /** A streak only counts while it is unbroken: the last visit was today or yesterday. */
@@ -75,6 +107,11 @@ function friendly(e: unknown): Error {
   if (/email not confirmed/i.test(msg)) return new Error("Confirm your email first: we sent you a link.");
   if (/already registered/i.test(msg)) return new Error("There is already an account with that email. Log in instead.");
   if (/password should be at least/i.test(msg)) return new Error("The password needs at least 6 characters.");
+  if (/provider is not enabled|unsupported provider/i.test(msg)) return new Error("Google sign-in isn't switched on for this library yet. Use your email for now.");
+  if (/user not found/i.test(msg)) return new Error("There is no account with that email.");
+  if (/same.*password|new password should be different/i.test(msg)) return new Error("Choose a password you haven't used here before.");
+  if (/access_denied|cancel/i.test(msg)) return new Error("Google sign-in was cancelled.");
+  if (/link is invalid|has expired|otp_expired/i.test(msg)) return new Error("That link has expired. Ask for a new one.");
   if (/rate limit/i.test(msg)) return new Error("Too many tries. Wait a minute and try again.");
   if (/failed to fetch|network/i.test(msg)) return new Error("Can't reach the library's server. Check your connection.");
   return new Error(msg.replace(/^.*?exception:\s*/i, ""));
@@ -175,14 +212,23 @@ export const account = {
     return loadGuest();
   },
 
-  onAuthChange(cb: () => void) {
+  /** Whether this visit came from a password reset email, and any error a sign-in link brought back. Asked once. */
+  takeReturn() {
+    const r = { ...returned };
+    returned.recovery = false;
+    returned.error = null;
+    if (r.error) r.error = friendly(new Error(r.error)).message;
+    return r;
+  },
+
+  onAuthChange(cb: (event: string) => void) {
     if (!accountsEnabled) return () => undefined;
     let stop = false;
     let unsubscribe = () => undefined as void;
     void sb().then((c) => {
       if (stop) return;
       const { data } = c.auth.onAuthStateChange((event) => {
-        if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") cb();
+        if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED" || event === "PASSWORD_RECOVERY") cb(event);
       });
       unsubscribe = () => data.subscription.unsubscribe();
     });
@@ -214,6 +260,29 @@ export const account = {
 
   async signIn(email: string, password: string) {
     const { error } = await (await sb()).auth.signInWithPassword({ email: email.trim(), password });
+    if (error) throw friendly(error);
+  },
+
+  /** Leaves for Google's sign-in page; Google sends the reader back here, signed in. */
+  async signInWithGoogle() {
+    // without Google switched on in Supabase the browser would land on a bare error page: say so here instead
+    if (!(await googleEnabled())) throw new Error("Google sign-in isn't switched on for this library yet. Use your email for now.");
+    const { error } = await (await sb()).auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin + window.location.pathname, queryParams: { prompt: "select_account" } },
+    });
+    if (error) throw friendly(error);
+  },
+
+  async sendPasswordReset(email: string) {
+    const { error } = await (await sb()).auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: window.location.origin + window.location.pathname,
+    });
+    if (error) throw friendly(error);
+  },
+
+  async setPassword(password: string) {
+    const { error } = await (await sb()).auth.updateUser({ password });
     if (error) throw friendly(error);
   },
 
