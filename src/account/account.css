@@ -2537,3 +2537,10 @@
     animation: none;
   }
 }
+
+/* the card in the profile drawer (the check-in itself happens at the desk) */
+.ac-cardtab-face {
+  display: grid;
+  place-items: center;
+  padding: 18px 0 6px;
+}
