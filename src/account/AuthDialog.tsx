@@ -14,7 +14,7 @@ type Props = {
 
 const TITLES: Record<View, { title: string; sub: string }> = {
   login: { title: "Log in", sub: "Your streak, XP and friends, on any device." },
-  signup: { title: "Create an account", sub: "Keep your streak, XP and friends on any device." },
+  signup: { title: "Create an account", sub: "Sign up by email and we'll send you a link to confirm your address." },
   forgot: { title: "Reset your password", sub: "Enter your email and we'll send you a link." },
   reset: { title: "Choose a new password", sub: "At least 6 characters." },
 };
@@ -35,40 +35,93 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
   const [view, setView] = useState<View>(initial);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [showConfirmation, setShowConfirmation] = useState(false);
+  const [checkMatch, setCheckMatch] = useState(false);
+  const confirmInput = useRef<HTMLInputElement>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState<"form" | "google" | null>(null);
   const [error, setError] = useState<string | null>(notice ?? null);
   const [sent, setSent] = useState<"confirm" | "reset" | null>(null);
+  const [remaining, setRemaining] = useState(0);
+  const [resent, setResent] = useState(false);
   const first = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!remaining) return;
+    const timer = window.setTimeout(() => setRemaining(remaining - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [remaining]);
 
   useEffect(() => {
     // on phones the keyboard would cover half the card: only jump to the first field with a mouse
     if (window.matchMedia("(pointer: fine)").matches) first.current?.focus();
+  }, [view, sent]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, view]);
+  }, [onClose]);
+
+  const clearPasswords = () => {
+    setPassword("");
+    setConfirmation("");
+    setCheckMatch(false);
+    setShowPassword(false);
+    setShowConfirmation(false);
+  };
 
   const go = (v: View) => {
+    clearPasswords();
+    setResent(false);
     setView(v);
     setError(null);
     setSent(null);
   };
 
+  const resend = async () => {
+    if (busy || remaining) return;
+    setError(null);
+    setResent(false);
+    setBusy("form");
+    try {
+      await account.resendConfirmation(email);
+      setRemaining(60);
+      setResent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't send a new link. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const mismatch = view === "signup" && password !== confirmation;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError(null);
+    if (mismatch) {
+      setCheckMatch(true);
+      confirmInput.current?.focus();
+      return;
+    }
     setBusy("form");
     try {
       if (view === "login") {
-        await account.signIn(email, password);
-        onSignedIn();
+        const status = await account.signIn(email, password);
+        if (status === "signed-in") onSignedIn();
+        else {
+          clearPasswords();
+          setSent("confirm");
+        }
       } else if (view === "signup") {
-        const ready = await account.signUp(email, password, username, name);
-        if (ready) onSignedIn();
-        else setSent("confirm");
+        await account.signUp(email, password, username, name);
+        clearPasswords();
+        setRemaining(60);
+        setSent("confirm");
       } else if (view === "forgot") {
         await account.sendPasswordReset(email);
         setSent("reset");
@@ -109,7 +162,7 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
           </svg>
         </button>
 
-        <h2 id="ac-auth-title">{sent === "confirm" ? "Check your email" : sent === "reset" ? "Check your email" : title}</h2>
+        <h2 id="ac-auth-title">{sent ? "Check your email" : title}</h2>
 
         {!accountsEnabled ? (
           <div className="ac-auth-note">
@@ -120,11 +173,21 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
           </div>
         ) : sent ? (
           <div className="ac-auth-note">
-            <p>
-              {sent === "confirm" ? "We sent a confirmation link to " : "We sent a reset link to "}
-              <b>{email.trim()}</b>. {sent === "confirm" ? "Open it on this device to finish signing up." : "Open it on this device to choose a new password."}
-            </p>
-            <button className="ac-auth-primary" onClick={() => go("login")}>
+            {sent === "confirm" ? (
+              <>
+                <p role="status">
+                  {resent ? "Check " : "Open the link sent to "}<b>{email.trim()}</b>
+                  {resent ? " for a new confirmation link." : " to finish signing up. If you don’t see it, check your spam folder."}
+                </p>
+                {error && <p className="ac-auth-error" role="alert">{error}</p>}
+                <button className="ac-auth-link" disabled={!!busy || remaining > 0} onClick={() => void resend()}>
+                  {busy ? "Sending…" : remaining ? `Resend link in ${remaining}s` : "Resend confirmation link"}
+                </button>
+              </>
+            ) : (
+              <p>We sent a reset link to <b>{email.trim()}</b>. Open it on this device to choose a new password.</p>
+            )}
+            <button className="ac-auth-primary" disabled={!!busy} onClick={() => go("login")}>
               Back to log in
             </button>
           </div>
@@ -176,6 +239,7 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
                     ref={view === "signup" ? undefined : first}
                     type="email"
                     inputMode="email"
+                    readOnly={!!busy}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
@@ -191,7 +255,7 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
                   <span className="ac-field-top">
                     {view === "reset" ? "New password" : "Password"}
                     {view === "login" && (
-                      <button type="button" className="ac-auth-link" onClick={() => go("forgot")}>
+                      <button type="button" className="ac-auth-link" disabled={!!busy} onClick={() => go("forgot")}>
                         Forgot password?
                       </button>
                     )}
@@ -213,6 +277,29 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
                 </label>
               )}
 
+              {view === "signup" && (
+                <label className="ac-field">
+                  <span>Confirm password</span>
+                  <span className="ac-field-box">
+                    <input
+                      ref={confirmInput}
+                      type={showConfirmation ? "text" : "password"}
+                      value={confirmation}
+                      onChange={(e) => setConfirmation(e.target.value)}
+                      required
+                      autoComplete="new-password"
+                      aria-invalid={checkMatch && mismatch}
+                      aria-describedby={checkMatch && mismatch ? "ac-password-error" : undefined}
+                    />
+                    <button type="button" className="ac-field-show" aria-pressed={showConfirmation} onClick={() => setShowConfirmation((v) => !v)}>
+                      {showConfirmation ? "Hide" : "Show"}
+                    </button>
+                  </span>
+                </label>
+              )}
+              {checkMatch && mismatch && (
+                <p id="ac-password-error" className="ac-auth-error" role="alert">Passwords don’t match. Please try again.</p>
+              )}
               {error && (
                 <p className="ac-auth-error" role="alert">
                   {error}
@@ -229,7 +316,7 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
               {view === "login" && (
                 <>
                   No account yet?{" "}
-                  <button className="ac-auth-link" onClick={() => go("signup")}>
+                  <button className="ac-auth-link" disabled={!!busy} onClick={() => go("signup")}>
                     Sign up
                   </button>
                 </>
@@ -237,13 +324,13 @@ export default function AuthDialog({ initial, notice, onClose, onSignedIn, onGue
               {view === "signup" && (
                 <>
                   Already have an account?{" "}
-                  <button className="ac-auth-link" onClick={() => go("login")}>
+                  <button className="ac-auth-link" disabled={!!busy} onClick={() => go("login")}>
                     Log in
                   </button>
                 </>
               )}
               {view === "forgot" && (
-                <button className="ac-auth-link" onClick={() => go("login")}>
+                <button className="ac-auth-link" disabled={!!busy} onClick={() => go("login")}>
                   Back to log in
                 </button>
               )}

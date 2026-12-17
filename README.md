@@ -43,7 +43,12 @@ Without any setup the site runs in guest mode: the library card, streak, XP and 
    1. Go to [console.cloud.google.com](https://console.cloud.google.com), create a project, open **APIs & Services → OAuth consent screen** (also called **Google Auth Platform**) and fill in the app name, support email and audience **External**.
    2. Open **Clients** (or **Credentials → Create credentials → OAuth client ID**), choose **Web application**, and under **Authorized redirect URIs** add `https://<your project>.supabase.co/auth/v1/callback`. Supabase shows this exact address on its Google page.
    3. Copy the **Client ID** and **Client secret** into Supabase **Authentication → Sign In / Providers → Google**, turn it on and save.
-6. Optional: to let people in without confirming their email first, turn off **Confirm email** under **Authentication → Sign In / Providers → Email**.
+6. Set up [Resend SMTP](https://resend.com/docs/send-with-supabase-smtp) before enabling email signup.
+   - Verify the sending domain in Resend and create a sending-only key scoped to that domain. Leave link tracking off for authentication emails.
+   - Under **Authentication → Email → SMTP Settings**, enable custom SMTP. Use `Bibliotech` and `no-reply@mail.studymanor.com` for the sender, `smtp.resend.com` on port `465`, username `resend` and the Resend key as the SMTP password. Keep the key exclusively in the SMTP settings, outside the repository and Vite. Password resets also use this server.
+   - Under **Authentication → Email → Confirm signup**, set the subject to “Confirm your Bibliotech email” and use [the confirmation template](supabase/templates/confirmation.html). Set the Site URL to `https://www.studymanor.com` and allow the deployed origin as a redirect.
+   - Turn on **Confirm email** under **Authentication → Sign In / Providers**. Supabase must enforce verification. The form checks this setting before creating an account and stops if it is disabled or unavailable.
+   - Test with an inbox you control. Mismatched passwords must stop locally. With matching passwords, check that login is blocked before confirmation, resend after a minute, then open the newest link and verify access. Existing auto-confirmed accounts are unaffected.
 
 Google readers get a username from their email address (`kay.reads@gmail.com` becomes `kayreads`) and their Google name on the card. "Forgot your password?" emails a link that opens the site on a "Choose a new password" card.
 

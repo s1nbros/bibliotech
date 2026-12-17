@@ -80,12 +80,17 @@ function sb() {
   return client;
 }
 
+async function authSettings() {
+  const response = await fetch(`${URL_}/auth/v1/settings`, { headers: { apikey: KEY }, cache: "no-store" });
+  if (!response.ok) throw new Error("Can't reach the library's server. Try again.");
+  return response.json() as Promise<{ external?: Record<string, boolean>; mailer_autoconfirm?: boolean }>;
+}
+
 let google: Promise<boolean> | null = null;
 /** Whether Google sign-in is switched on in the Supabase project (assumed so if the check itself fails). */
 function googleEnabled() {
-  google ??= fetch(`${URL_}/auth/v1/settings`, { headers: { apikey: KEY! } })
-    .then((r) => (r.ok ? r.json() : null))
-    .then((s: { external?: Record<string, boolean> } | null) => (s?.external ? Boolean(s.external.google) : true))
+  google ??= authSettings()
+    .then((s) => s.external?.google ?? true)
     .catch(() => true);
   return google;
 }
@@ -104,7 +109,7 @@ export function balance(r: Reader) {
 function friendly(e: unknown): Error {
   const msg = (e as { message?: string })?.message ?? String(e);
   if (/invalid login credentials/i.test(msg)) return new Error("That email and password don't match an account.");
-  if (/email not confirmed/i.test(msg)) return new Error("Confirm your email first: we sent you a link.");
+  if (/error sending confirmation email/i.test(msg)) return new Error("We couldn't send your confirmation link. Try again later.");
   if (/already registered/i.test(msg)) return new Error("There is already an account with that email. Log in instead.");
   if (/password should be at least/i.test(msg)) return new Error("The password needs at least 6 characters.");
   if (/provider is not enabled|unsupported provider/i.test(msg)) return new Error("Google sign-in isn't switched on for this library yet. Use your email for now.");
@@ -244,23 +249,42 @@ export const account = {
     return Boolean(data);
   },
 
-  /** Returns true when the account is ready, false when it waits for the email to be confirmed. */
+  // Supabase enforces confirmation. Avoid creating accounts if the project is misconfigured.
   async signUp(email: string, password: string, username: string, displayName: string) {
     const u = username.trim().toLowerCase();
     if (!/^[a-z0-9_]{3,20}$/.test(u)) throw new Error("Usernames are 3–20 letters, numbers or underscores.");
+    const settings = await authSettings().catch(() => null);
+    if (settings?.mailer_autoconfirm !== false) {
+      throw new Error("Email signup is temporarily unavailable. Try again later or continue with Google.");
+    }
     if (!(await account.usernameFree(u))) throw new Error("That username is taken. Try another.");
-    const { data, error } = await (await sb()).auth.signUp({
+    const client = await sb();
+    const { data, error } = await client.auth.signUp({
       email: email.trim(),
       password,
       options: { data: { username: u, display_name: displayName.trim() || u }, emailRedirectTo: window.location.origin },
     });
     if (error) throw friendly(error);
-    return Boolean(data.session);
+    if (data.session) {
+      await client.auth.signOut({ scope: "local" });
+      throw new Error("Email verification is unavailable. Please try again later.");
+    }
+  },
+
+  async resendConfirmation(email: string) {
+    const { error } = await (await sb()).auth.resend({
+      type: "signup",
+      email: email.trim(),
+      options: { emailRedirectTo: window.location.origin },
+    });
+    if (error) throw friendly(error);
   },
 
   async signIn(email: string, password: string) {
     const { error } = await (await sb()).auth.signInWithPassword({ email: email.trim(), password });
+    if (error?.code === "email_not_confirmed") return "unconfirmed";
     if (error) throw friendly(error);
+    return "signed-in";
   },
 
   /** Leaves for Google's sign-in page; Google sends the reader back here, signed in. */

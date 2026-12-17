@@ -2416,7 +2416,11 @@
   font-weight: 500;
   cursor: pointer;
 }
-.ac-auth-link:hover {
+.ac-auth-link:disabled {
+  color: var(--a-soft) !important;
+  cursor: default;
+}
+.ac-auth-link:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
