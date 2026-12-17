@@ -7,6 +7,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
+import { areaAt, carpet, deskChair, readingArea, type Area } from "./readingAreas";
 import { makeStatue } from "./statues";
 import {
   backdropTexture,
@@ -193,18 +194,21 @@ function computeLayout(n: number): Layout {
   // the wing's gallery ends where the wing opens into the hall
   if (wing) places.set("newel:W", place(-HW, ZB + GAL_D - 0.1));
 
-  // a long table across the hall in every bay, the reading desk in the open bay at the front
+  // The desk travels with the front edge. Each reading area stays in its own bay.
   const front = bayZ(bays - 1);
   const tables: { x: number; z: number }[] = [];
   for (let k = 0; k < bays - 1; k++) {
-    tables.push({ x: 0, z: bayZ(k) });
-    places.set(`table:${k}`, place(0, bayZ(k), k % 2 ? Math.PI : 0));
+    const x = [-0.38, 0.15, -0.82, 0.3, -0.45][k % 5];
+    tables.push({ x, z: bayZ(k) });
+    places.set(`table:${k}`, place(x, bayZ(k), k % 2 ? 0.065 : -0.045));
   }
-  // and one in every bay of the wing, between its bookcases and the balustrade
+  // Fit the wider settings between the wing’s bookcases and balustrade.
   const wingTableZ = ZB + GAL_D + (WING_D - GAL_D) / 2 + 0.15;
   for (let k = 0; k < wing; k++) {
     tables.push({ x: wingX(k), z: wingTableZ });
-    places.set(`table:W:${k}`, place(wingX(k), wingTableZ, k % 2 ? 0 : Math.PI, { w: 0.86 }));
+    const kind = areaAt(k, true);
+    const wide = kind === "study" || kind === "writing" || kind === "salon" || kind === "sofa";
+    places.set(`table:W:${k}`, place(wingX(k), wingTableZ, 0, { w: wide ? 0.83 : 1 }));
   }
   places.set("desk", place(0, front + 0.2));
   places.set("tree", place(-3.0, front - 0.1));
@@ -382,7 +386,7 @@ export class LibraryScene {
   private shell = new THREE.Group();
   private shellMats!: { floor: THREE.Material; side: THREE.Material; step: THREE.Material; wall: THREE.Material[]; panel: THREE.Material; trim: THREE.Material; frieze: THREE.MeshStandardMaterial };
   private key!: THREE.DirectionalLight;
-  private tableTemplates: (THREE.Group | null)[] = [null, null];
+  private tableTemplates = new Map<Area, THREE.Group>();
   private bayTemplate: THREE.Group | null = null;
   private railMats: { oak: THREE.Material; dark: THREE.Material } | null = null;
   private railBaluster: THREE.BufferGeometry | null = null;
@@ -535,8 +539,8 @@ export class LibraryScene {
 
   private buildLights() {
     // golden fill, as if the whole hall were full of late sun bouncing off old oak
-    const ambient = new THREE.AmbientLight("#ffd2a0", 0.3);
-    const hemi = new THREE.HemisphereLight("#ffe6c0", "#7a4a22", 0.5);
+    const ambient = new THREE.AmbientLight("#ffdfbb", 0.55);
+    const hemi = new THREE.HemisphereLight("#fff1da", "#a7785c", 0.92);
     this.scene.add(ambient, hemi);
 
     // the low sun, slanting in through the great window and over the walls
@@ -550,7 +554,7 @@ export class LibraryScene {
     this.scene.add(key, key.target);
 
     // a soft warm light from the open end, so the arcades are not lost in shadow
-    const fill = new THREE.DirectionalLight("#ffcf9a", 0.3);
+    const fill = new THREE.DirectionalLight("#ffddb0", 0.55);
     fill.position.set(6, 14, 40);
     this.scene.add(fill);
     this.fills = { ambient, hemi, fill };
@@ -749,9 +753,13 @@ export class LibraryScene {
     else if (kind === "newel") obj = this.makeNewel();
     else if (kind === "table") {
       const parts = key.split(":");
-      const variant = parts[1] === "W" ? (Number(parts[2]) + 1) % 2 : Number(parts[1]) % 2;
-      this.tableTemplates[variant] ??= this.makeTable(variant);
-      obj = this.tableTemplates[variant]!.clone();
+      const area = areaAt(Number(parts.at(-1)), parts[1] === "W");
+      let template = this.tableTemplates.get(area);
+      if (!template) {
+        template = this.makeReadingArea(area);
+        this.tableTemplates.set(area, template);
+      }
+      obj = template.clone();
     } else if (kind === "desk") obj = this.makeDesk();
     else if (kind === "tree") obj = this.makeTree();
     else if (kind === "globe") obj = this.makeGlobe();
@@ -1336,15 +1344,32 @@ export class LibraryScene {
     parent.add(g);
   }
 
-  /**
-   * One long reading table across the hall: six chairs, two green lamps and,
-   * as in any working library, a few computers and laptops.
-   */
+  private makeReadingArea(kind: Area) {
+    if (kind === "study" || kind === "writing") return this.makeTable(kind === "study" ? 0 : 1);
+    const { root, lampX, lampZ, height, z } = readingArea(kind, this.woodMaterial("#f4bc85", [1, 1], 0.34));
+    const round = kind === "round";
+    this.lightPool(lampX, round ? height : 0.016, lampZ, round ? 1.65 : 2.6, round ? 1.65 : 2.55, 0.36, root);
+    if (!round) this.lightPool(0, height, z, 0.94, 0.94, 0.16, root);
+    if (round) this.smallBooks(root, -0.47, height, -0.15, 3, 83);
+    else {
+      const fern = this.makePlant();
+      fern.scale.setScalar(kind === "pair" ? 0.66 : 0.84);
+      fern.position.set(kind === "sofa" ? 1.75 : -1.7, 0, -0.98);
+      root.add(fern);
+    }
+    const candles = this.makeCandles([0]);
+    candles.position.set(round ? 0.48 : 0, height - TABLE_H - 0.04, round ? -0.15 : z - 0.23);
+    root.add(candles);
+    return root;
+  }
+
+  /** Shared oak tables alternate between a computer station and a quiet writing table. */
   private makeTable(variant: number) {
     const g = new THREE.Group();
-    const topMat = this.woodMaterial("#d08a4c", [2, 0.6], 0.3);
+    const topMat = this.woodMaterial(variant ? "#f5c99b" : "#df9e65", [2, 0.6], 0.3);
+    if (variant) g.add(carpet(4.85, 3.15, "#284d47"));
     const legMat = this.woodMaterial("#7a4526", [1, 1], 0.5);
-    const seatMat = this.woodMaterial("#8a4f2a", [1, 1], 0.5);
+    const seatMat = this.paint(variant ? "#a33d32" : "#28725c", 0.84);
     const top = new THREE.Mesh(new THREE.BoxGeometry(TABLE_W, 0.08, TABLE_D), topMat);
     top.position.y = TABLE_H;
     g.add(top);
@@ -1400,7 +1425,7 @@ export class LibraryScene {
           post.applyMatrix4(m4);
           chairParts.push(post);
         }
-        const seat = new THREE.BoxGeometry(0.46, 0.06, 0.44);
+        const seat = new THREE.BoxGeometry(0.46, 0.105, 0.44);
         seat.translate(0, 0.48, 0);
         seat.applyMatrix4(m4);
         seatParts.push(seat);
@@ -1414,25 +1439,31 @@ export class LibraryScene {
       this.buildLamp(lx, TABLE_H + 0.16, 0, 0.9, g);
       this.lightPool(lx, TABLE_H + 0.04, 0, 1.6, 1.2, 0.22, g);
     }
-    g.add(this.makeCandles());
+    const candles = this.makeCandles();
+    candles.position.y = 0.12;
+    g.add(candles);
     // computers, laptops, books and papers at some of the places
-    const kit = variant === 0 ? ["monitor", "laptop", "", "laptop", "books", "monitor"] : ["", "monitor", "laptop", "books", "laptop", ""];
+    const kit = variant === 0 ? ["monitor", "books", "", "laptop", "", "books"] : ["books", "", "paper", "paper", "books", ""];
+    const mats: THREE.BufferGeometry[] = [];
     seats.forEach(([x, side], i) => {
       const z = side * (TABLE_D / 2 - 0.32);
       const face = side === 1 ? 0 : Math.PI;
+      const pad = new THREE.BoxGeometry(0.94, 0.008, 0.5);
+      mats.push(pad.translate(x, TABLE_H + 0.044, z));
       if (kit[i] === "monitor") this.monitor(g, x, z - side * 0.08, face);
       else if (kit[i] === "laptop") this.laptop(g, x, z, face);
-      else if (kit[i] === "books") this.smallBooks(g, x, TABLE_H + 0.04, z, 3, i * 13 + variant);
-      if (kit[i] && rand(i + 77) > 0.4) {
+      else if (kit[i] === "books") this.smallBooks(g, x, TABLE_H + 0.048, z, 3, i * 13 + variant);
+      if (kit[i] === "paper" || (kit[i] && rand(i + 77) > 0.4)) {
         const paper = new THREE.Mesh(
           new THREE.PlaneGeometry(0.21, 0.3),
           new THREE.MeshStandardMaterial({ color: "#f3ead6", roughness: 0.9 }),
         );
         paper.rotation.set(-Math.PI / 2, 0, (rand(i) - 0.5) * 0.6);
-        paper.position.set(x + 0.36, TABLE_H + 0.045, z + side * 0.05);
+        paper.position.set(x + (kit[i] === "paper" ? 0 : 0.34), TABLE_H + 0.052, z + side * 0.05);
         g.add(paper);
       }
     });
+    g.add(new THREE.Mesh(mergeGeometries(mats)!, this.paint(variant ? "#1d5445" : "#672f27", 0.59)));
     return g;
   }
 
@@ -1455,10 +1486,10 @@ export class LibraryScene {
     }
     const night = next.night;
     if (this.fills) {
-      this.fills.ambient.intensity = night ? 0.14 : 0.3;
-      this.fills.hemi.intensity = night ? 0.2 : 0.5;
-      this.fills.hemi.color.set(night ? "#b9c6ff" : "#ffe6c0");
-      this.fills.fill.intensity = night ? 0.08 : 0.3;
+      this.fills.ambient.intensity = night ? 0.28 : 0.55;
+      this.fills.hemi.intensity = night ? 0.5 : 0.92;
+      this.fills.hemi.color.set(night ? "#b9c6ff" : "#fff1da");
+      this.fills.fill.intensity = night ? 0.15 : 0.55;
     }
     if (this.key) {
       this.key.color.set(night ? "#9fb6ff" : "#ffbf73");
@@ -1492,15 +1523,15 @@ export class LibraryScene {
     });
   }
 
-  /** Three church candles down a table's reading rail (the "candlelight" gift). */
-  private makeCandles() {
+  /** The candlelight gift uses one holder on small tables and three on long rails. */
+  private makeCandles(positions = [-1.6, 0, 1.6]) {
     const g = new THREE.Group();
     g.userData.gift = "candles";
     g.visible = false;
     const wax = new THREE.MeshStandardMaterial({ color: "#f4ead4", roughness: 0.55 });
     const brass = new THREE.MeshStandardMaterial({ color: "#b8893a", roughness: 0.3, metalness: 0.8 });
     const flame = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.0, 0.7) });
-    [-1.6, 0, 1.6].forEach((x, i) => {
+    positions.forEach((x, i) => {
       const h = 0.16 + (i % 2) * 0.06;
       const holder = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.02, 20), brass);
       holder.position.set(x, TABLE_H + 0.05, 0);
@@ -1884,6 +1915,7 @@ export class LibraryScene {
   /** The reading desk where opened books are laid. */
   private makeDesk() {
     const g = new THREE.Group();
+    g.add(carpet(4.15, 3.14, "#812e34"));
     const topMat = this.woodMaterial("#d0a27a", [1.2, 0.6], 0.28);
     const legMat = this.woodMaterial("#5e3c25", [1, 1], 0.5);
     const top = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.09, 1.5), topMat);
@@ -1892,6 +1924,19 @@ export class LibraryScene {
     const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.6, 1.3), legMat);
     body.position.set(0, DESK_H - 0.36, 0);
     g.add(body);
+    // Warm brass edging around the writing surface and the recessed drawer fronts.
+    const trim: THREE.BufferGeometry[] = [];
+    for (const side of [-1, 1]) {
+      trim.push(new THREE.BoxGeometry(1.95, 0.008, 0.018).translate(0, DESK_H + 0.048, side * 0.51));
+      trim.push(new THREE.BoxGeometry(0.018, 0.008, 1.02).translate(side * 0.966, DESK_H + 0.048, 0));
+      for (const y of [0.23, 0.52]) {
+        const drawer = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.25, 0.052), topMat);
+        drawer.position.set(side * 0.93, y, 0.66);
+        g.add(drawer);
+        trim.push(new THREE.BoxGeometry(0.175, 0.036, 0.04).translate(side * 0.93, y, 0.7));
+      }
+    }
+    g.add(new THREE.Mesh(mergeGeometries(trim)!, this.paint("#dfae61", 0.36)));
     // leather writing inlay
     const inlay = new THREE.Mesh(
       new THREE.PlaneGeometry(1.9, 1.0),
@@ -1902,7 +1947,7 @@ export class LibraryScene {
     g.add(inlay);
 
     this.buildLamp(-1.05, DESK_H + 0.045, -0.45, 1.25, g);
-    this.lightPool(-0.4, DESK_H + 0.05, -0.1, 2.2, 1.4, 0.3, g);
+    this.lightPool(-0.4, DESK_H + 0.05, -0.1, 2.2, 1.4, 0.21, g);
     const deskLight = new THREE.PointLight("#ffd79a", 2.2, 4, 1.6);
     deskLight.position.set(0 - 0.6, DESK_H + 0.9, 0 - 0.1);
     g.add(deskLight);
@@ -1956,12 +2001,7 @@ export class LibraryScene {
     reader.rotation.y = -0.18;
     g.add(reader);
 
-    // the reader's chair
-    const chair = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.55), legMat);
-    chair.position.set(0, 0.48, 0 + 1.05);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.6, 0.06), legMat);
-    back.position.set(0, 0.85, 0 + 1.32);
-    g.add(chair, back);
+    g.add(deskChair(legMat));
     return g;
   }
 
