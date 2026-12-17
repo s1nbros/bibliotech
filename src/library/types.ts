@@ -52,5 +52,6 @@ export type ShelfView = {
 export type Mode =
   | { name: "intro" }
   | { name: "hall" }
+  | { name: "hearth" }
   | { name: "shelf"; shelfId: string }
   | { name: "reading"; shelfId: string; bookId: string };

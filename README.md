@@ -3,6 +3,7 @@
 A cozy 3D winter library for study materials. Every bookcase is a subject (Physics, Mathematics, Chemistry, Biology, History, Literature, Geography, Computer Science), every book a topic.
 
 - Explore the reading hall as it grows. New bookcases bring round reading tables, sofas, armchairs and shared oak desks with green banker’s lamps. Woven rugs and warm floor lamps frame the seating areas.
+- The second bookcase opens the fireside corner. Choose **By the fire** or click the fireplace to sit near the fire. Use **Reading hall** or Escape to return. The mantel clock follows your local time. Reduced motion keeps the flames and embers still.
 - Pick a bookcase: each starts with 8 blank books in different colours. Click one, give it a topic, and its title is stamped on the spine. **Add a book** adds more.
 - **Add a bookcase** and the room grows to fit it; **Delete** a bookcase (with its books) and the room shrinks again. The last bookcase moves into the empty bay so the others keep their places.
 - Opening a book flies it from the shelf to the reading desk and opens it as a real two-page spread. Turn pages by dragging or swiping them (the page follows your finger), with the arrows or arrow keys, or leaf through with the slider under the page number.

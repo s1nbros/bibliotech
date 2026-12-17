@@ -8,6 +8,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
 import { areaAt, carpet, deskChair, readingArea, type Area } from "./readingAreas";
+import { makeHearth } from "./hearth";
+import { drapes } from "./drapes";
 import { makeStatue } from "./statues";
 import {
   backdropTexture,
@@ -168,7 +170,8 @@ type Layout = Dims & { n: number; places: Map<string, Place>; winW: number[] };
 
 function dimsFor(n: number): Dims {
   const w = wingBays(n);
-  return { D: hallDepth(bayCount(n)), L: w ? w * BAY + WING_END : 0, WD: w ? WING_D : 0 };
+  // The first bay at the join of the two arms is reserved for the fireplace.
+  return { D: hallDepth(bayCount(n)), L: w ? (w + 1) * BAY + WING_END : 0, WD: w ? WING_D : 0 };
 }
 
 /** Everything in the room, worked out from how many bookcases it holds. */
@@ -183,13 +186,14 @@ function computeLayout(n: number): Layout {
   const winWSlots = windowSlots(wingCases(n), WING_RUN);
 
   places.set("back", place(0, ZB));
+  if (wing) places.set("hearth", place(wingX(0), ZB));
   // every slot along an arm is an arcade bay, except the wing's windows; the right arcade's statues stand in bays of their own
   for (let k = 0; k < bays; k++) places.set(`bay:R:${k}`, place(HW, bayZ(k), right));
   for (let k = 0; k < wing; k++) {
-    if (!winWSlots.includes(k)) places.set(`bay:W:${k}`, place(wingX(k), ZB, 0));
+    if (!winWSlots.includes(k)) places.set(`bay:W:${k}`, place(wingX(k + 1), ZB, 0));
   }
   statueSlots.forEach((k, m) => places.set(`statue:${m}`, place(HW, bayZ(k), right)));
-  winWSlots.forEach((k, m) => places.set(`win:W:${m}`, place(wingX(k), ZB, 0)));
+  winWSlots.forEach((k, m) => places.set(`win:W:${m}`, place(wingX(k + 1), ZB, 0)));
   places.set("newel:R", place(HW - GAL_D + 0.1, ZF - FRONT_MARGIN));
   // the wing's gallery ends where the wing opens into the hall
   if (wing) places.set("newel:W", place(-HW, ZB + GAL_D - 0.1));
@@ -205,10 +209,10 @@ function computeLayout(n: number): Layout {
   // Fit the wider settings between the wing’s bookcases and balustrade.
   const wingTableZ = ZB + GAL_D + (WING_D - GAL_D) / 2 + 0.15;
   for (let k = 0; k < wing; k++) {
-    tables.push({ x: wingX(k), z: wingTableZ });
+    tables.push({ x: wingX(k + 1), z: wingTableZ });
     const kind = areaAt(k, true);
     const wide = kind === "study" || kind === "writing" || kind === "salon" || kind === "sofa";
-    places.set(`table:W:${k}`, place(wingX(k), wingTableZ, 0, { w: wide ? 0.83 : 1 }));
+    places.set(`table:W:${k}`, place(wingX(k + 1), wingTableZ, 0, { w: wide ? 0.83 : 1 }));
   }
   places.set("desk", place(0, front + 0.2));
   places.set("tree", place(-3.0, front - 0.1));
@@ -234,7 +238,7 @@ function computeLayout(n: number): Layout {
     const x = -HW - (dims.L - WING_END) * ((i + 0.5) / wingLights);
     places.set(`wl:${rightLights + i}`, place(x, ZB + 0.9, 0, { y: GAL_Y + 1.9 }));
   }
-  return { n, ...dims, places, winW: winWSlots.map(wingX) };
+  return { n, ...dims, places, winW: winWSlots.map(k => wingX(k + 1)) };
 }
 
 export type SceneCallbacks = {
@@ -243,6 +247,7 @@ export type SceneCallbacks = {
   onHover: (info: { label: string; x: number; y: number } | null) => void;
   /** The card reader on the reading desk was clicked. */
   onReaderClick: () => void;
+  onHearthClick: () => void;
 };
 
 /** What the reader's library card shows when it is swiped in the room. */
@@ -360,7 +365,7 @@ export class LibraryScene {
   private disposed = false;
   private shadowsDirty = true;
 
-  private mode: "hall" | "shelf" | "reading" | "busy" = "hall";
+  private mode: "hall" | "hearth" | "shelf" | "reading" | "busy" = "hall";
   private focusedCase: CaseRecord | null = null;
   /** Orbit of the overview camera around the room. */
   private az = -0.12;
@@ -397,9 +402,11 @@ export class LibraryScene {
   private fills: { ambient: THREE.AmbientLight; hemi: THREE.HemisphereLight; fill: THREE.DirectionalLight } | null = null;
 
   private focusLight!: THREE.PointLight;
-  private fireLight: THREE.PointLight | null = null;
-  private flames: THREE.Mesh[] = [];
+  private fireLight = new THREE.PointLight("#ff903b", 0, 6, 1.65);
+  private hearth: ReturnType<typeof makeHearth> | null = null;
+  private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   private snowfalls: Snowfall[] = [];
+  private windowBays = new Map<number, THREE.Group>();
   private dust!: THREE.Points;
   private treeLights!: THREE.InstancedMesh;
   private treeLightBase: THREE.Color[] = [];
@@ -573,7 +580,8 @@ export class LibraryScene {
       this.pieces.set(`wl:${i}`, l);
     }
     this.focusLight = new THREE.PointLight("#ffd9a0", 0, 6, 1.4);
-    this.scene.add(this.focusLight);
+    this.scene.add(this.focusLight, this.fireLight);
+    this.fireLight.position.set(wingX(0), 1.1, ZB + 1.55);
   }
 
   /* ---------------------------------------------------------------- */
@@ -744,8 +752,16 @@ export class LibraryScene {
     const kind = key.split(":")[0];
     let obj: THREE.Object3D | null = null;
     if (kind === "back") obj = this.makeBackWall();
-    else if (kind === "win") obj = this.makeWindowBay();
-    else if (kind === "statue") obj = makeStatue(Number(key.split(":")[1]));
+    else if (kind === "hearth") {
+      this.hearth ??= makeHearth(this.woodMaterial("#f5bf8d", [1, 1], 0.43));
+      obj = this.hearth.root;
+    } else if (kind === "win") {
+      // Reuse the window and its particle system when the same wing grows back.
+      const index = Number(key.split(":")[2]);
+      const bay = this.windowBays.get(index) ?? this.makeWindowBay(index);
+      this.windowBays.set(index, bay);
+      obj = bay;
+    } else if (kind === "statue") obj = makeStatue(Number(key.split(":")[1]));
     else if (kind === "bay") {
       this.bayTemplate ??= this.makeBay();
       obj = this.bayTemplate.clone();
@@ -1092,7 +1108,7 @@ export class LibraryScene {
    * wall itself, with its opening, belongs to the shell): tracery, leaded
    * lights, a deep sill and a winter afternoon outside with snow falling.
    */
-  private addWindow(g: THREE.Group) {
+  private addWindow(g: THREE.Group, index = 0) {
     const view = this.winterView ?? fallbackWinter();
     const stone = this.paint("#c9a272", 0.7);
     const w = WIN.w;
@@ -1100,7 +1116,7 @@ export class LibraryScene {
     // outside: the snowy view, lit by a bright low sun
     const tex = view.clone();
     tex.repeat.set(0.5, 0.8);
-    tex.offset.set(0.25, 0.12);
+    tex.offset.set([0.25, 0.02, 0.47, 0.14, 0.36][index % 5], 0.12);
     tex.needsUpdate = true;
     const outside = new THREE.Mesh(
       new THREE.PlaneGeometry(w + 0.4, WIN_APEX - WIN.bottom + 0.4),
@@ -1119,7 +1135,7 @@ export class LibraryScene {
     const glass = new THREE.Mesh(
       glassGeo,
       new THREE.MeshBasicMaterial({
-        map: leadedGlassTexture(),
+        map: leadedGlassTexture(index),
         transparent: true,
         color: new THREE.Color(1.15, 1.0, 0.8),
         depthWrite: false,
@@ -1168,7 +1184,7 @@ export class LibraryScene {
       stone,
     );
     hood.position.z = 0.0;
-    g.add(hood);
+    g.add(hood, drapes(index));
 
     // snow drifting past the glass
     const n = 180;
@@ -1195,9 +1211,9 @@ export class LibraryScene {
   }
 
   /** A bay along one of the arms given over to a window, with a cushioned seat beneath it. */
-  private makeWindowBay() {
+  private makeWindowBay(index: number) {
     const g = new THREE.Group();
-    this.addWindow(g);
+    this.addWindow(g, index + 1);
     const oak = this.woodMaterial(PAINT.gallery, [0.6, 0.6], 0.45);
     const seatW = WIN.w - 0.2;
     const seat = new THREE.Mesh(new THREE.BoxGeometry(seatW, 0.42, 0.62), oak);
@@ -2235,7 +2251,7 @@ export class LibraryScene {
   private caseTransform(index: number) {
     const { side, k } = sideOf(index);
     if (side === "wing") {
-      return { x: wingX(caseSlot(k, WING_RUN)), z: ZB + CASE_D / 2 + 0.02, rotY: 0, normal: new THREE.Vector3(0, 0, 1) };
+      return { x: wingX(caseSlot(k, WING_RUN) + 1), z: ZB + CASE_D / 2 + 0.02, rotY: 0, normal: new THREE.Vector3(0, 0, 1) };
     }
     return {
       x: HW - CASE_D / 2 - 0.02,
@@ -2702,6 +2718,24 @@ export class LibraryScene {
     this.mode = "shelf";
   }
 
+  private firesidePose() {
+    // Look over the railing and widen the lens on narrow screens to frame the armchairs.
+    const aspect = this.camera.aspect;
+    const pos = new THREE.Vector3(wingX(0), 2.38, ZB + 7.24);
+    const look = new THREE.Vector3(wingX(0), 1.5, ZB + 1.2);
+    return { pos, look, fov: THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(0.54 / aspect)), 55, 96) };
+  }
+
+  async focusHearth() {
+    if (!this.hearth?.root.parent || this.mode !== "hall") return;
+    this.mode = "busy";
+    this.setHoveredCase(null);
+    this.cb.onHover(null);
+    const { pos, look, fov } = this.firesidePose();
+    await this.moveCamera(pos, look, fov, 1650);
+    this.mode = "hearth";
+  }
+
   async focusHall() {
     const prev = this.focusedCase;
     this.focusedCase = null;
@@ -2861,6 +2895,10 @@ export class LibraryScene {
         false,
       );
       const first = hits[0];
+      if (this.mode === "hall" && this.hearth?.root.parent) {
+        const fire = this.raycaster.intersectObject(this.hearth.root, true)[0];
+        if (fire && (!first || fire.distance < first.distance)) return { hearth: true as const };
+      }
       if (first) {
         const rec = this.cases[first.object.userData.caseIndex as number];
         if (rec && rec !== this.focusedCase) return { rec };
@@ -2899,7 +2937,11 @@ export class LibraryScene {
     }
     const hit = this.pick(e.clientX, e.clientY);
     this.readerHovered = Boolean(hit && "device" in hit);
-    if (hit && "device" in hit) {
+    if (hit && "hearth" in hit) {
+      this.setHoveredCase(null);
+      this.cb.onHover({ label: "Sit by the fire", x: e.clientX, y: e.clientY });
+      this.renderer.domElement.style.cursor = "pointer";
+    } else if (hit && "device" in hit) {
       this.setHoveredBook(null);
       this.setHoveredCase(null);
       this.cb.onHover({
@@ -2948,7 +2990,9 @@ export class LibraryScene {
     }
     if (this.mode !== "hall" && this.mode !== "shelf") return;
     const hit = this.pick(e.clientX, e.clientY);
-    if (hit && "device" in hit) {
+    if (hit && "hearth" in hit) {
+      this.cb.onHearthClick();
+    } else if (hit && "device" in hit) {
       this.readerHovered = false;
       this.cb.onHover(null);
       this.cb.onReaderClick();
@@ -3014,6 +3058,9 @@ export class LibraryScene {
     if (this.mode === "hall") {
       this.camPos.copy(this.hallPos);
       this.camLook.copy(this.hallLook);
+    } else if (this.mode === "hearth") {
+      this.camera.fov = this.firesidePose().fov;
+      this.camera.updateProjectionMatrix();
     } else if (this.mode === "shelf" && this.focusedCase) {
       const { pos, look } = this.shelfCameraFor(this.focusedCase);
       this.camPos.copy(pos);
@@ -3089,6 +3136,7 @@ export class LibraryScene {
     }
 
     for (const s of this.snowfalls) {
+      if (!s.points.parent?.parent) continue;
       const p = s.points.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < p.count; i++) {
         let y = p.getY(i) - dt * (0.3 + (i % 7) * 0.05);
@@ -3104,15 +3152,10 @@ export class LibraryScene {
       const want = this.gifts.night ? 0 : this.mode === "hall" || this.growing ? 0.05 : 0.018;
       u.value += (want - u.value) * Math.min(1, dt * 3);
     }
-    if (this.fireLight) {
-      const f = 0.82 + 0.1 * Math.sin(t * 9.1) + 0.06 * Math.sin(t * 23.7 + 1.3) + 0.04 * Math.sin(t * 41.3);
-      this.fireLight.intensity = (this.fireLight.userData.base as number) * f;
-      this.flames.forEach((m, i) => {
-        const s = 0.85 + 0.22 * Math.sin(t * (7 + i * 1.7) + i * 2.1) + 0.08 * Math.sin(t * 19 + i);
-        m.scale.set(1, s, 1);
-        m.position.y = (m.userData.baseY as number) + (s - 1) * 0.2;
-      });
-    }
+    if (this.hearth?.root.parent && this.hearth.root.visible) {
+      const flicker = this.hearth.animate(t, this.reducedMotion.matches);
+      this.fireLight.intensity = 5.3 * flicker * this.hearth.root.scale.y;
+    } else this.fireLight.intensity = 0;
     if (this.treeLights && Math.floor(t * 6) !== Math.floor((t - dt) * 6)) {
       const c = new THREE.Color();
       for (let i = 0; i < this.treeLightBase.length; i++) {

@@ -6,6 +6,7 @@ import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./
 import { deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
+import { Icon } from "../ui/Icon";
 import Welcome from "../account/Welcome";
 import AuthDialog from "../account/AuthDialog";
 import Hub, { type HubTab } from "../account/Hub";
@@ -141,6 +142,16 @@ export default function LibraryApp() {
     setMoving(false);
   }, []);
 
+  const sitByFire = useCallback(async () => {
+    const scene = sceneRef.current;
+    if (!scene || state.current.moving || state.current.mode.name !== "hall" || scene.isBusy()) return;
+    setMoving(true);
+    setHover(null);
+    setMode({ name: "hearth" });
+    await scene.focusHearth();
+    setMoving(false);
+  }, []);
+
   const goHall = useCallback(async () => {
     const scene = sceneRef.current;
     if (!scene || state.current.moving) return;
@@ -232,6 +243,7 @@ export default function LibraryApp() {
               else setModal({ kind: "name-book", shelfId, slot });
             },
             onHover: setHover,
+            onHearthClick: sitByFire,
             onReaderClick: () => {
               if (state.current.mode.name === "hall") void scanInRoomRef.current();
             },
@@ -257,7 +269,7 @@ export default function LibraryApp() {
       scene?.dispose();
       sceneRef.current = null;
     };
-  }, [focusShelf, openBook]);
+  }, [focusShelf, openBook, sitByFire]);
 
   // Keep the shelves in the room in step with the data (not while a book is out on the desk).
   useEffect(() => {
@@ -269,7 +281,7 @@ export default function LibraryApp() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || modal || readerOpen) return;
-      if (state.current.mode.name === "shelf") void goHall();
+      if (state.current.mode.name === "shelf" || state.current.mode.name === "hearth") void goHall();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -482,6 +494,14 @@ export default function LibraryApp() {
             {!views.length ? "add your first bookcase to begin" : views.some((v) => !v.title) ? "name a bookcase to begin" : "pick a bookcase"}
           </p>
           <ul>
+            {views.length >= 2 && (
+              <li>
+                <button className="bt-dir-item" onClick={sitByFire} disabled={moving}>
+                  <Icon name="flame" size={18} />
+                  <span className="bt-dir-name">By the fire</span>
+                </button>
+              </li>
+            )}
             {views.map((v) => (
               <li key={v.id}>
                 <button
@@ -514,6 +534,14 @@ export default function LibraryApp() {
               −
             </button>
           </div>
+        </nav>
+      )}
+
+      {mode.name === "hearth" && (
+        <nav className="bt-shelfbar" aria-label="Fireside">
+          <button className="bt-hall-btn" onClick={() => void goHall()} disabled={moving}>
+            <span aria-hidden>←</span> Reading hall
+          </button>
         </nav>
       )}
 

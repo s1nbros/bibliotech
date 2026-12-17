@@ -71,13 +71,14 @@ export function carpet(width: number, depth: number, field: string, round = fals
 }
 
 /** Batch the upholstery, turned feet, trim and accessories into a single vertex-coloured mesh per bay. */
-export function readingArea(kind: Exclude<Area, "study" | "writing">, wood: THREE.Material) {
+export function readingArea(kind: Exclude<Area, "study" | "writing"> | "hearth", wood: THREE.Material) {
   const root = new THREE.Group();
   const parts: THREE.BufferGeometry[] = [];
   const walnut = "#60351f", brass = "#dca755", linen = "#ffdfa6", green = "#267461", red = "#9c3740";
-  const round = kind === "round", pair = kind === "pair";
+  const hearth = kind === "hearth";
+  const round = kind === "round", pair = kind === "pair" || hearth;
   const fabric = kind === "salon" ? green : pair ? "#b34e34" : "#345675";
-  root.add(round ? carpet(3.68, 3.68, "#254c51", true) : carpet(pair ? 3.95 : 4.65, 3.35, pair ? "#254654" : "#882f32"));
+  root.add(round ? carpet(3.68, 3.68, "#254c51", true) : carpet(pair ? 3.95 : 4.65, 3.35, hearth ? "#822f32" : pair ? "#254654" : "#882f32"));
 
   let frame = new THREE.Matrix4();
   function part(geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number, pitch = 0, roll = 0) {
@@ -126,6 +127,9 @@ export function readingArea(kind: Exclude<Area, "study" | "writing">, wood: THRE
       const a = i * 2 * Math.PI / 3 + 0.26;
       seat(-Math.sin(a) * 1.38, -Math.cos(a) * 1.38, a, 1, red);
     }
+  } else if (hearth) {
+    seat(-1.22, -0.12, 2.24, 1, green);
+    seat(1.22, -0.12, -2.24, 1, green);
   } else if (pair) {
     seat(-1.04, -0.26, 1.03, 1, fabric);
     seat(1.04, -0.26, -1.03, 1, fabric);
@@ -134,7 +138,7 @@ export function readingArea(kind: Exclude<Area, "study" | "writing">, wood: THRE
     seat(kind === "salon" ? -1.58 : 1.58, 0.58, kind === "salon" ? 2.02 : -2.02, 1, kind === "salon" ? red : "#b56232");
   }
 
-  const z = round ? 0 : pair ? 0.28 : 0.53;
+  const z = round ? 0 : hearth ? -0.35 : pair ? 0.28 : 0.53;
   const height = round ? 0.79 : 0.5;
   const r = round ? 0.88 : pair ? 0.49 : 0.63;
   const table = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.085, 48), wood);
@@ -150,6 +154,12 @@ export function readingArea(kind: Exclude<Area, "study" | "writing">, wood: THRE
   for (const s of [-1, 1]) {
     part(new THREE.BoxGeometry(0.222, 0.015, 0.308), red, s * 0.11, 0.018, 0, 0, s * 0.085);
     part(new THREE.BoxGeometry(0.205, 0.038, 0.29), "#fff0cb", s * 0.105, 0.045, 0, 0, s * 0.085);
+    if (hearth) {
+      for (let line = 0; line < 10; line++) {
+        const run = line === 9 ? 0.084 : 0.147;
+        part(new THREE.BoxGeometry(run, 0.002, 0.005), "#aa825d", s * 0.105, 0.065, -0.105 + line * 0.022, 0, s * 0.085);
+      }
+    }
   }
   part(new THREE.BoxGeometry(0.018, 0.008, 0.22), red, 0, 0.06, 0.085);
   frame.identity();
@@ -161,23 +171,25 @@ export function readingArea(kind: Exclude<Area, "study" | "writing">, wood: THRE
   // The fabric shade glows even in bays beyond the fixed pool of point lights.
   const lampX = round || pair ? 0 : kind === "salon" ? 1.65 : -1.65;
   const lampZ = round ? 0 : pair ? -0.94 : -0.65;
-  const base = round ? height : 0, h = round ? 0.62 : 1.83;
-  turned(lampX, base + 0.04, lampZ, 0.15, 0.21, 0.08, brass);
-  turned(lampX, base + h / 2, lampZ, 0.024, 0.032, h, brass);
-  const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.36, 0.42, 32, 1, true),
-    new THREE.MeshStandardMaterial({ color: linen, emissive: "#ffb858", emissiveIntensity: round ? 0.72 : 0.98, roughness: 1 }));
-  shade.position.set(lampX, base + h, lampZ);
-  shade.material.side = THREE.DoubleSide;
-  const diffuser = new THREE.Mesh(new THREE.CircleGeometry(0.21, 32),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(1.65, 1.04, 0.46) }));
-  diffuser.rotation.x = -Math.PI / 2;
-  diffuser.position.set(lampX, base + h + 0.205, lampZ);
-  root.add(shade, diffuser);
-  for (const side of [-1, 1]) {
-    const radius = side === 1 ? 0.21 : 0.365;
-    part(new THREE.TorusGeometry(radius, 0.012, 5, 32), brass, lampX, base + h + side * 0.21, lampZ, Math.PI / 2);
+  if (!hearth) {
+    const base = round ? height : 0, h = round ? 0.62 : 1.83;
+    turned(lampX, base + 0.04, lampZ, 0.15, 0.21, 0.08, brass);
+    turned(lampX, base + h / 2, lampZ, 0.024, 0.032, h, brass);
+    const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.205, 0.36, 0.42, 32, 1, true),
+      new THREE.MeshStandardMaterial({ color: linen, emissive: "#ffb858", emissiveIntensity: round ? 0.72 : 0.98, roughness: 1 }));
+    shade.position.set(lampX, base + h, lampZ);
+    shade.material.side = THREE.DoubleSide;
+    const diffuser = new THREE.Mesh(new THREE.CircleGeometry(0.21, 32),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.65, 1.04, 0.46) }));
+    diffuser.rotation.x = -Math.PI / 2;
+    diffuser.position.set(lampX, base + h + 0.205, lampZ);
+    root.add(shade, diffuser);
+    for (const side of [-1, 1]) {
+      const radius = side === 1 ? 0.21 : 0.365;
+      part(new THREE.TorusGeometry(radius, 0.012, 5, 32), brass, lampX, base + h + side * 0.21, lampZ, Math.PI / 2);
+    }
+    turned(lampX, base + h + 0.25, lampZ, 0.035, 0.06, 0.07, brass);
   }
-  turned(lampX, base + h + 0.25, lampZ, 0.035, 0.06, 0.07, brass);
   root.add(new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.76 })));
   return { root, lampX, lampZ, height, z };
 }
