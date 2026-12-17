@@ -48,7 +48,7 @@ export function CardFace({ reader, compact = false }: { reader: Reader; compact?
       <div className="ac-card-top">
         <img src="/assets/library/logo.png" alt="" />
         <div>
-          <span className="ac-card-kicker">Bibliotech</span>
+          <span className="ac-card-kicker">StudyManor</span>
           <span className="ac-card-title">Reading room card</span>
         </div>
         <span className="ac-card-level">Lv {level}</span>

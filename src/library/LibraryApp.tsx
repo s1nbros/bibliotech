@@ -635,7 +635,7 @@ export default function LibraryApp() {
         <div className="bt-intro">
           <div className="bt-intro-card">
             <img className="bt-intro-logo" src={`${ASSETS}/logo.png`} alt="" />
-            <h1>Bibliotech</h1>
+            <h1>StudyManor</h1>
             <div className="bt-loading">
               <div className="bt-loading-bar">
                 <span style={{ width: `${Math.round(progress * 100)}%` }} />
@@ -687,7 +687,7 @@ export default function LibraryApp() {
       {failed && (
         <div className="bt-intro">
           <div className="bt-intro-card">
-            <h1>Bibliotech</h1>
+            <h1>StudyManor</h1>
             <p className="bt-intro-lede">{failed}</p>
           </div>
         </div>

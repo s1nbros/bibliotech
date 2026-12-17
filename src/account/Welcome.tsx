@@ -60,7 +60,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
       <nav className="ac-nav">
         <a className="ac-nav-brand" href="#top">
           <img src="/assets/library/logo.png" alt="" />
-          <span>Bibliotech</span>
+          <span>StudyManor</span>
         </a>
         <div className="ac-nav-links">
           <a href="#features">Features</a>
@@ -95,7 +95,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
             Your study materials, shelved in a <em>winter library</em>.
           </h1>
           <p>
-            Bibliotech turns your notes, slides and textbooks into books on the shelves of a cosy reading room. Pick a
+            StudyManor turns your notes, slides and textbooks into books on the shelves of a cosy reading room. Pick a
             book, turn its pages, write in it, and come back every day to keep your streak.
           </p>
           <div className="ac-hero-cta">
@@ -124,7 +124,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
         </div>
         <div className="ac-hero-art">
           <div className="ac-hero-frame">
-            <img src="/assets/library/hero.jpg" alt="The Bibliotech reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
+            <img src="/assets/library/hero.jpg" alt="The StudyManor reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
           </div>
           <div className="ac-float ac-float-a">
             <Icon name="flame" size={22} /> 12-day streak
@@ -213,7 +213,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
       </section>
 
       <footer className="ac-foot">
-        <span>© {new Date().getFullYear()} Bibliotech</span>
+        <span>© {new Date().getFullYear()} StudyManor</span>
         <span>Books and uploads stay in your browser. Accounts keep your card, streak, gifts and friends.</span>
       </footer>
     </div>
