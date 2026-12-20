@@ -3,9 +3,10 @@ import "./library.css";
 import "../account/account.css";
 import type { Book, Mode, Shelf, ShelfView } from "./types";
 import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./topics";
-import { deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
+import { addCopy, deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
+import { useStudyRadio } from "./StudyRadio";
 import { Icon } from "../ui/Icon";
 import Welcome from "../account/Welcome";
 import AuthDialog from "../account/AuthDialog";
@@ -471,15 +472,16 @@ export default function LibraryApp() {
   };
 
   const showIntro = welcome || mode.name === "intro";
+  const radio = useStudyRadio(!showIntro);
 
   return (
     <div className="bt-root">
       <div ref={mountRef} className="bt-stage" />
       <div className="bt-vignette" aria-hidden />
 
-      {/* the room keeps only the bookcases and the reader's profile on screen; streak, XP and log out live in the profile */}
       {!showIntro && !readerOpen && reader && (
         <header className="bt-topbar bt-topbar-min">
+          {radio}
           <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your profile: library card, gifts, friends and log out">
             <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
             <span className="ac-chip-label">{reader.guest ? "Guest" : reader.displayName.split(" ")[0]}</span>
@@ -639,6 +641,7 @@ export default function LibraryApp() {
       {readerOpen && readingBook && currentShelf && (
         <Reader
           key={readingBook.id}
+          radio={radio}
           book={readingBook}
           shelfTitle={currentShelf.title}
           onSave={persistBook}
@@ -677,6 +680,15 @@ export default function LibraryApp() {
       {hub && reader && !showIntro && (
         <Hub
           tab={hub}
+          room={{
+            shelves, books, maxCases,
+            saveCopy: async (copy, destination) => {
+              await addCopy(copy, maxCases, destination);
+              const [nextShelves, nextBooks] = await Promise.all([loadShelves(), loadBooks()]);
+              setShelves(nextShelves);
+              setBooks(nextBooks);
+            },
+          }}
           reader={reader}
           onTab={setHub}
           onClose={() => setHub(null)}

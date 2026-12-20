@@ -2577,3 +2577,43 @@
 .ac-auth-secondary:hover {
   background: rgba(255, 255, 255, 0.05);
 }
+
+.ac-sharing {
+  margin: 18px 0 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ac-share-head, .ac-copy-actions { display: flex; align-items: center; gap: 8px; }
+.ac-share-head { justify-content: space-between; }
+.ac-share-head .ac-h4, .ac-sharing h5, .ac-sharing p { margin: 8px 0; }
+.ac-sharing h5 { color: var(--gold); font-size: 13px; }
+.ac-sharing p, .ac-copy span, .ac-copy time, .ac-sharing label { color: var(--ink-2); }
+.ac-send, .ac-copy {
+  margin-top: 8px;
+  padding: 13px;
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+  background: rgba(255,244,222,0.04);
+}
+.ac-send summary { cursor: pointer; color: var(--gold); font-weight: 600; }
+.ac-send[open] summary { margin-bottom: 10px; }
+.ac-sharing select {
+  display: block;
+  width: 100%;
+  margin: 4px 0;
+  padding: 8px;
+  font: inherit;
+  color: var(--ink-1);
+  background: var(--walnut-950);
+  border-radius: 9px;
+  border: 1px solid var(--glass-line);
+  color-scheme: dark;
+}
+.ac-sharing .ac-seg { margin: 10px 0; grid-template-columns: 0.75fr 1fr 1.2fr; }
+.ac-sharing .ac-seg button { font-size: 12px; padding: 0 2px; height: auto; min-height: 34px; }
+.ac-copy { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.ac-copy-preview { max-height: 140px; overflow-y: auto; padding: 8px; background: rgba(0,0,0,.2); border-radius: 8px; }

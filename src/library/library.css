@@ -1497,7 +1497,7 @@
   }
 }
 
-/* ---------------------------------------------------------------- hall: only the profile up top */
+/* ---------------------------------------------------------------- hall: radio and profile */
 .bt-topbar-min {
   justify-content: flex-end;
   background: none;
@@ -1548,4 +1548,39 @@
   .bt-toast {
     animation: none;
   }
+}
+
+.bt-topbar .bt-radio { margin-right: auto; }
+.bt-root .bt-radio {
+  pointer-events: auto;
+  padding: 0 12px 0 6px;
+  gap: 12px;
+  position: relative;
+  background: rgba(25, 18, 12, 0.82);
+}
+.bt-root .bt-radio button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  height: 100%;
+  border: none;
+  background: none;
+  padding: 0;
+}
+.bt-radio svg { color: var(--gold); }
+.bt-radio button:hover svg { color: var(--parchment); }
+.bt-radio input { width: 76px; margin: 0; accent-color: var(--gold); cursor: pointer; height: 30px; }
+.bt-radio small { position: absolute; top: 100%; left: 0; background: var(--walnut-900); padding: 6px; white-space: nowrap; }
+.bt-reader-meta { align-items: center; }
+.bt-reader-meta .bt-radio span { display: none; }
+.bt-reader-meta .bt-radio input { width: 54px; }
+@media (max-width: 1000px) {
+  .bt-reader-head { grid-template-columns: auto 1fr; }
+  .bt-reader-title { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .bt-reader-meta { grid-column: 1 / -1; justify-self: center; flex-wrap: wrap; justify-content: center; gap: 10px; }
+}
+@media (max-width: 460px) {
+  .bt-reader-meta .bt-linkish { font-size: 13px; }
+  .bt-reader-meta .bt-radio { gap: 5px; padding-right: 6px; }
 }

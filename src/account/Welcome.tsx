@@ -119,7 +119,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           <p className="ac-hero-fine">
             {signedIn
               ? `Card ${reader.cardNo} · ${liveStreak(reader)}-day streak`
-              : "No account needed to try it. Your books stay private in this browser."}
+              : "No account needed to try it. Books stay in this browser unless you share them."}
           </p>
         </div>
         <div className="ac-hero-art">
@@ -183,8 +183,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           <span className="ac-eyebrow">Friends</span>
           <h2>Study alongside your friends</h2>
           <p>
-            Add friends by username or by the number on their library card. See who has checked in today and who has
-            the longest streak, and keep each other going.
+            Add friends by username or by the number on their library card. Compare streaks and send each other a copy of a book, a bookshelf or your entire library.
           </p>
           {!signedIn && (
             <button className="ac-btn ac-btn-primary" onClick={() => onAuth("signup")}>
@@ -214,7 +213,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
 
       <footer className="ac-foot">
         <span>© {new Date().getFullYear()} StudyManor</span>
-        <span>Books and uploads stay in your browser. Accounts keep your card, streak, gifts and friends.</span>
+        <span>Books and uploads stay in your browser unless you send a copy to a friend.</span>
       </footer>
     </div>
   );

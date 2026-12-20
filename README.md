@@ -4,6 +4,7 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 
 - Explore the reading hall as it grows. New bookcases bring round reading tables, sofas, armchairs and shared oak desks with green banker’s lamps. Woven rugs and warm floor lamps frame the seating areas.
 - The second bookcase opens the fireside corner. Choose **By the fire** or click the fireplace to sit near the fire. Use **Reading hall** or Escape to return. The mantel clock follows your local time. Reduced motion keeps the flames and embers still.
+- Use **Lo-fi radio** in the upper left to play an original instrumental mix generated in the browser. The player remembers your volume, follows you into the book and stops on logout. It starts off on each visit.
 - Pick a bookcase: each starts with 8 blank books in different colours. Click one, give it a topic, and its title is stamped on the spine. **Add a book** adds more.
 - **Add a bookcase** and the room grows to fit it; **Delete** a bookcase (with its books) and the room shrinks again. The last bookcase moves into the empty bay so the others keep their places.
 - Opening a book flies it from the shelf to the reading desk and opens it as a real two-page spread. Turn pages by dragging or swiping them (the page follows your finger), with the arrows or arrow keys, or leaf through with the slider under the page number.
@@ -15,9 +16,10 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 - A welcome page introduces the site, with log in, sign up, or "continue as a guest". The log-out button (top right, or in the card panel) works for guests too and returns to the welcome page; a guest's card stays in the browser.
 - **Library card**: scan it once a day at the card reader on the reading desk in the room (it glows amber until you have checked in; click it, or use "Scan at the reading desk" in your profile, and your card glides onto the glass and the lamp turns green) to keep a daily streak and earn XP (more for longer streaks, a bonus every 7th day). Spend XP in the gift shop on things that change the room: a library cat, candlelight, gilded spines, a winter night, four more bookcases.
 - **Friends**: add friends by username or library card number, accept requests, and compare streaks.
+- In **Profile → Friends → Send a copy**, choose an accepted friend and a book, bookshelf or entire library. A snapshot includes notes, ink and uploaded pages. Each transfer can be up to 50 MB. External image links are stripped on import.
+- Open **Friends** or press **Refresh** to check for copies. Choose **Review** to see the titles, then **Add to library** or **Dismiss**. A book can go on an existing shelf with space. Collections need room for new bookcases. Saving creates independent local copies and clears the transfer on success. A sender can withdraw a pending transfer. Downloads already made stay with the recipient.
 - Icons, the scan film and the card reader's 3D model (`public/assets/library/card-reader.glb`, made with Higgsfield from a frame of the scan film) are generated art in `public/assets/icons` and `public/assets/library`; the site uses no emoji.
-- The room screen shows only the room, your profile button and the bookcases; streak, XP, gifts, friends and log out are in the profile.
-- Books and uploads are stored privately in the browser (IndexedDB). Accounts keep the card, streak, XP, gifts and friends online.
+- Books and uploads are stored in the browser (IndexedDB). Only copies explicitly sent through Friends go to private Supabase Storage. Pending transfers remain there until saved, dismissed or withdrawn. Accounts keep the card, streak, XP, gifts and friends online.
 
 ## Run locally
 
@@ -34,6 +36,7 @@ Without any setup the site runs in guest mode: the library card, streak, XP and 
 
 1. Create a free project at [supabase.com](https://supabase.com).
 2. In the project, open **SQL Editor**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql) and run it. It creates the tables, row-level security and the functions the site calls (it is safe to run again).
+   Run [`supabase/sharing.sql`](supabase/sharing.sql) once afterward to set up the private transfer bucket, access policies and inbox query.
 3. Copy two values:
    - **Project URL** (looks like `https://abcd1234.supabase.co`): press **Connect** at the top of the project page, or open **Project Settings → Data API**.
    - **Publishable key** (starts with `sb_publishable_`; older projects call it the **anon public** key): **Project Settings → API Keys**.

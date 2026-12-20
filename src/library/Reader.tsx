@@ -39,6 +39,7 @@ type VPage =
   | { kind: "page"; page: Page; number: number };
 
 type Props = {
+  radio: ReactNode;
   book: Book;
   shelfTitle: string;
   onSave: (book: Book) => void;
@@ -85,7 +86,7 @@ function loadInk(): InkSettings {
   }
 }
 
-export default function Reader({ book, shelfTitle, onSave, onClose, onRename, onDelete }: Props) {
+export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRename, onDelete }: Props) {
   const [index, setIndex] = useState(0); // spread index (or page index in single mode)
   const [flip, setFlip] = useState<null | "next" | "prev">(null);
   const [editing, setEditing] = useState(false);
@@ -876,6 +877,7 @@ export default function Reader({ book, shelfTitle, onSave, onClose, onRename, on
           <h2>{book.title}</h2>
         </div>
         <div className="bt-reader-meta">
+          {radio}
           <div className="bt-files-wrap">
             <button
               className={`bt-linkish ${filesOpen ? "is-on" : ""}`}

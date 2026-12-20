@@ -72,7 +72,7 @@ export const accountsEnabled = Boolean(URL_ && KEY);
 
 let client: Promise<SupabaseClient> | null = null;
 /** The Supabase client, loaded only when accounts are switched on (it is a large download). */
-function sb() {
+export function sb() {
   if (!accountsEnabled) return Promise.reject(new Error("Accounts aren't switched on for this site yet."));
   client ??= import("@supabase/supabase-js").then(({ createClient }) =>
     createClient(URL_!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } }),
