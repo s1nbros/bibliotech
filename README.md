@@ -30,6 +30,29 @@ npm run dev
 
 The generated art (window view, wood, damask, leather, paper, logo) lives in `public/assets/library/`. Without it the room falls back to plain colours.
 
+## StudyManor Pro in the Stripe sandbox
+
+| Plan | Bookshelves | Named books per shelf | Pages per book |
+| --- | ---: | ---: | ---: |
+| Free and guests | 4 | 3 | 15 |
+| Pro · €4.99 per month | 16, or 20 with the XP gift | 39 | Unlimited |
+
+Blank spines are decoration until named. A downgrade leaves existing books readable and editable. Limits apply to additions, including uploads and copies from friends. An oversized batch stays out of the library in full. Books remain in this browser, so storage capacity still applies. These limits are enforced in the app and IndexedDB. A modified client can bypass local limits.
+
+Local and preview billing use **Mihail sinbros sandbox**. The server checks its specific price and portal configuration and rejects live keys outside Vercel production. Stripe Tax is off for this test. Each verified Supabase reader maps to a sandbox customer with a reserved example.com email. StudyManor never sends the reader’s real email or library contents to Checkout.
+
+1. Use Node 22.14 or newer. In the project root, set `STRIPE_SECRET_KEY` in the ignored `.env.local` file to a restricted key from the dedicated sandbox. Give it read access to prices, subscriptions and invoices, read/write access to customers and Checkout Sessions, and access to read portal configurations and create portal sessions. Keep secrets out of `VITE_*` variables, source control and chat.
+2. The local listener uses the same restricted sandbox key with Stripe CLI **Debugging Tools** write access. Install the Stripe CLI on your PATH or at `~/.local/bin/stripe`. Store the signing secret from `stripe listen --print-secret --events-from @self` in `.env.local` as `STRIPE_WEBHOOK_SECRET` using the same key via the CLI’s `STRIPE_API_KEY` environment variable. Keep its value out of logs. Run `npm run stripe:listen` in a separate terminal while testing. It verifies the price and signing secret, then forwards billing events to the local app on port 5173. For a different port, set `STUDYMANOR_PORT` when starting the listener. A hosted preview needs its own webhook destination at `/api/stripe-webhook`, its own signing secret and an exact `STRIPE_RETURN_ORIGIN` without a trailing slash.
+
+3. Run `npm run stripe:check` to validate the product and portal and check that a signing secret is present. Start or restart `npm run dev -- --host 127.0.0.1`. Sign in with a verified test account and open **Profile → Library card → Try Pro in Stripe sandbox**. Use only a Stripe test card. Check the listener for successful deliveries and the sandbox customer for `studymanor_access`.
+4. Open **Manage subscription** to schedule cancellation. Pro stays available through the paid period. The server checks the current subscription and paid invoice on return, when the tab becomes visible and every five minutes during use. A return URL alone never unlocks Pro. Signed webhooks recheck the same state and mirror it on the sandbox customer. Run `npm test` for the offline billing and capacity tests.
+
+### Production setup (unpublished)
+
+Keep the site on a hosting plan that permits paid subscriptions before enabling sales. Review tax obligations before launch. The production server accepts only a restricted live key and a separate webhook signing secret. Set both as sensitive production variables, along with the live catalog identifiers `STRIPE_PRODUCT_ID`, `STRIPE_PRICE_ID` and `STRIPE_PORTAL_ID`. Never reuse the sandbox values. The price must match the lookup key `studymanor_pro_eur_499_monthly_v1` and the portal must have the same value in its `plan` metadata and support cancellation at period end.
+
+The authorized production origin is `https://www.studymanor.com`. Configure its `/api/stripe-webhook` destination for the events listed in `scripts/listen-sandbox.ts`, plus `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed` and `radar.early_fraud_warning.created`. Include read access for charges and invoice payments. A full refund or lost dispute for the current invoice suspends Pro access. Partial refunds, open disputes and fraud warnings are flagged on the Stripe customer for review. These flags do not cancel automatic renewal. Verify the deployment, the customer-facing business identity, and real account sign-in before accepting payments.
+
 ## Accounts (Supabase): email and Google sign-in
 
 Without any setup the site runs in guest mode: the library card, streak, XP and gifts are kept in the browser, and log in / sign up say accounts aren't switched on. To switch accounts on:

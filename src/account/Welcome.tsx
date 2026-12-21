@@ -119,7 +119,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           <p className="ac-hero-fine">
             {signedIn
               ? `Card ${reader.cardNo} · ${liveStreak(reader)}-day streak`
-              : "No account needed to try it. Books stay in this browser unless you share them."}
+              : "Free includes 4 shelves, 3 books per shelf and 15 pages per book. No account needed to try it."}
           </p>
         </div>
         <div className="ac-hero-art">
@@ -133,7 +133,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
             <Icon name="xp" size={22} /> +45 XP today
           </div>
           <div className="ac-float ac-float-c">
-            <Icon name="book" size={22} /> Physics · 8 books
+            <Icon name="book" size={22} /> Physics · 3 books
           </div>
         </div>
       </header>

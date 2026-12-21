@@ -1,5 +1,6 @@
 import type { Copy } from "./copies";
 import type { Book, Shelf } from "./types";
+import { copyLimit, pageLimit, type Limits } from "./limits";
 import { LEGACY_SHELF_IDS, MAX_BOOKS_PER_SHELF } from "./topics";
 
 /**
@@ -69,6 +70,7 @@ export async function loadShelves(): Promise<Shelf[]> {
 
 export async function saveShelf(shelf: Shelf) {
   const s = await store("shelves", "readwrite");
+  if (!await done(s.getKey(shelf.id))) throw new Error("This shelf was removed. Refresh your library.");
   await done(s.put(shelf));
 }
 
@@ -77,8 +79,16 @@ export async function loadBooks(): Promise<Book[]> {
   return (await done(s.getAll())) as Book[];
 }
 
-export async function saveBook(book: Book) {
+export async function saveBook(book: Book, limits: Limits) {
   const s = await store("books", "readwrite");
+  // An old tab cannot recreate a deleted book or grow an oversized one.
+  // Only load the full stored book when comparing grandfathered page counts.
+  if (book.pages.length > limits.pages) {
+    const previous = await done(s.get(book.id)) as Book | undefined;
+    if (!previous || previous.pages.length < book.pages.length) throw new Error("This book exceeds your page limit.");
+  } else if (!await done(s.getKey(book.id))) {
+    throw new Error("This book was removed. Refresh your library.");
+  }
   await done(s.put(book));
 }
 
@@ -108,7 +118,10 @@ export const uid = () =>
     : Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 /** Recheck capacity and allocate slots under the same lock as the writes. */
-export async function addCopy(copy: Copy, maxCases: number, destination?: string) {
+export async function addCopy(copy: Copy, limits: Limits, destination?: string) {
+  const problem = copyLimit(copy, limits);
+  if (problem) throw new Error(problem);
+  const maxCases = limits.shelves;
   const db = await open();
   const tx = db.transaction(["shelves", "books"], "readwrite");
   const shelves = tx.objectStore("shelves");
@@ -123,7 +136,7 @@ export async function addCopy(copy: Copy, maxCases: number, destination?: string
   if (destination) {
     if (!target || copy.length !== 1 || copy[0].books.length !== 1) throw new Error("Choose a shelf for this book.");
     while (used.some(b => b.slot === slot)) slot++;
-    if (slot >= MAX_BOOKS_PER_SHELF) throw new Error("That shelf is full. Choose another shelf.");
+    if (used.length >= limits.books || slot >= MAX_BOOKS_PER_SHELF) throw new Error("That shelf is full. Choose another shelf.");
   } else if (existing.length + copy.length > maxCases) {
     throw new Error(`This copy needs ${copy.length} free bookcase spaces. You have ${Math.max(0, maxCases - existing.length)}.`);
   }
@@ -141,4 +154,28 @@ export async function addCopy(copy: Copy, maxCases: number, destination?: string
       }
     } catch { tx.abort(); }
   });
+}
+
+/** Serialize creations from different tabs. Editing an existing book remains
+ * possible after a downgrade, even if it is now over the limit. */
+export async function insertShelf(shelf: Shelf, limits: Limits) {
+  const shelves = await store("shelves", "readwrite");
+  if (await done(shelves.count()) >= limits.shelves) throw new Error("Your shelf limit has been reached.");
+  await done(shelves.add(shelf));
+}
+
+export async function insertBook(book: Book, limits: Limits) {
+  const problem = pageLimit(0, book.pages.length, limits);
+  if (problem) throw new Error(problem);
+  const db = await open();
+  const tx = db.transaction(["shelves", "books"], "readwrite");
+  const books = tx.objectStore("books");
+  const [shelf, used] = await Promise.all([
+    done(tx.objectStore("shelves").get(book.shelfId)),
+    done(books.index("shelfId").getAll(book.shelfId)) as Promise<Book[]>,
+  ]);
+  if (!shelf || used.length >= limits.books || used.some(b => b.slot === book.slot)) {
+    throw new Error("This shelf has changed or is full. Refresh your library.");
+  }
+  await done(books.add(book));
 }

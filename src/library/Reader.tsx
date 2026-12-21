@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { FREE, pageLimit, type Limits } from "./limits";
 import type { Book, Page, Stroke } from "./types";
 import { ACCEPT, PAGE_H, PAGE_W, importFile, sanitizeHtml } from "./importers";
 import { uid } from "./db";
@@ -40,6 +41,9 @@ type VPage =
 
 type Props = {
   radio: ReactNode;
+  limits: Limits;
+  verifyPro: () => Promise<boolean>;
+  onPlan: () => void;
   book: Book;
   shelfTitle: string;
   onSave: (book: Book) => void;
@@ -86,7 +90,7 @@ function loadInk(): InkSettings {
   }
 }
 
-export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRename, onDelete }: Props) {
+export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTitle, onSave, onClose, onRename, onDelete }: Props) {
   const [index, setIndex] = useState(0); // spread index (or page index in single mode)
   const [flip, setFlip] = useState<null | "next" | "prev">(null);
   const [editing, setEditing] = useState(false);
@@ -421,6 +425,32 @@ export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRen
 
   /* ------------------------------------------------------------ saving */
 
+  const limitsRef = useRef(limits);
+  limitsRef.current = limits;
+  const [limitMessage, setLimitMessage] = useState("");
+  const canAppend = (count: number) => {
+    const message = pageLimit(bookRef.current.pages.length, count, limitsRef.current);
+    setLimitMessage(message ?? "");
+    return !message;
+  };
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const verifyAppend = async (count: number) => {
+    if (!canAppend(count)) return false;
+    const message = pageLimit(bookRef.current.pages.length, count, FREE);
+    if (!message) return true;
+    setBusy("Checking Pro access…");
+    try {
+      const allowed = await verifyPro();
+      if (!mounted.current) return false;
+      if (!allowed) setLimitMessage(message);
+      return allowed;
+    } finally { if (mounted.current) setBusy(null); }
+  };
+
   const commit = (pages: Page[]) => {
     const next = { ...bookRef.current, pages, updatedAt: Date.now() };
     bookRef.current = next;
@@ -487,7 +517,8 @@ export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRen
     return () => window.removeEventListener("keydown", onKey);
   }, [go, onClose, undoInk, zoomAt, setView]);
 
-  const addPage = () => {
+  const addPage = async () => {
+    if (busy || !await verifyAppend(1)) return;
     const page: Page = { id: uid(), kind: "text", html: "" };
     const pages = [...bookRef.current.pages, page];
     commit(pages);
@@ -526,14 +557,19 @@ export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRen
   const upload = async (files: FileList | File[] | null) => {
     if (!files || !files.length) return;
     setError(null);
-    const firstNew = bookRef.current.pages.length;
+    const pending: Page[] = [];
     try {
+      if (!canAppend(1)) return;
       for (const f of Array.from(files)) {
         setBusy(`Opening ${f.name}…`);
         const source = { id: uid(), name: f.name, at: Date.now() };
         const pages = (await importFile(f, (m) => setBusy(m))).map((p) => ({ ...p, source }));
-        commit([...bookRef.current.pages, ...pages]);
+        if (!canAppend(pending.length + pages.length)) return;
+        pending.push(...pages);
       }
+      if (!await verifyAppend(pending.length)) return;
+      const firstNew = bookRef.current.pages.length;
+      commit([...bookRef.current.pages, ...pending]);
       jumpToPage(firstNew);
     } catch (e) {
       setError(e instanceof Error ? e.message : "That file could not be read.");
@@ -1092,7 +1128,7 @@ export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRen
             </svg>
             {drawing ? "Done drawing" : "Draw"}
           </button>
-          <button className="bt-blank-page" onClick={addPage}>
+          <button className="bt-blank-page" onClick={addPage} disabled={!!busy}>
             <span aria-hidden>＋</span> New page
           </button>
           <button className="bt-upload" onClick={() => fileRef.current?.click()} disabled={!!busy}>
@@ -1108,6 +1144,15 @@ export default function Reader({ radio, book, shelfTitle, onSave, onClose, onRen
           />
         </div>
       </footer>
+      {limitMessage && (
+        <div className="bt-toast bt-limit" role="alert">
+          <span>{limitMessage}</span>
+          <div>
+            <button className="ac-btn ac-btn-primary ac-btn-sm" onClick={() => { setLimitMessage(""); onPlan(); }}>View Pro</button>
+            <button className="ac-btn ac-btn-ghost ac-btn-sm" onClick={() => setLimitMessage("")}>Dismiss</button>
+          </div>
+        </div>
+      )}
       {error && (
         <div className="bt-toast" role="alert" onClick={() => setError(null)}>
           {error}
