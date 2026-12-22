@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { account, accountsEnabled, balance, liveStreak, type Friend, type Reader } from "./service";
+import { PlanCard, type Plan } from "./Plan";
 import Sharing, { type Room } from "./Sharing";
 import { CardFace } from "./LibraryCard";
 import { Icon } from "../ui/Icon";
@@ -10,6 +11,7 @@ export type HubTab = "card" | "gifts" | "friends";
 type Props = {
   tab: HubTab;
   room: Room;
+  plan: Plan;
   reader: Reader;
   onTab: (t: HubTab) => void;
   onClose: () => void;
@@ -154,7 +156,7 @@ export function beep(ok: boolean) {
   }
 }
 
-function CardTab({ reader, onScanInRoom }: Props) {
+function CardTab({ reader, onScanInRoom, plan, room, onAuth }: Props) {
   const day = today();
   const scannedToday = reader.lastVisit === day;
 
@@ -170,6 +172,7 @@ function CardTab({ reader, onScanInRoom }: Props) {
 
   return (
     <div className="ac-cardtab">
+      <PlanCard key={reader.id} reader={reader} plan={plan} shelves={room.shelves.length} onAuth={onAuth} />
       <div className="ac-cardtab-face">
         <CardFace reader={reader} compact />
       </div>
@@ -227,7 +230,7 @@ function CardTab({ reader, onScanInRoom }: Props) {
 /* Gift shop                                                           */
 /* ------------------------------------------------------------------ */
 
-function GiftsTab({ reader, buy, night, onNight }: Props) {
+function GiftsTab({ reader, buy, night, onNight, plan }: Props) {
   const [busy, setBusy] = useState<GiftId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [just, setJust] = useState<GiftId | null>(null);
@@ -277,7 +280,7 @@ function GiftsTab({ reader, buy, night, onNight }: Props) {
                   <span className="ac-owned">Owned</span>
                 )
               ) : (
-                <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={short > 0 || busy !== null} onClick={() => void purchase(g.id)} title={short > 0 ? `${short} more XP needed` : undefined}>
+                <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={short > 0 || busy !== null || (g.id === "cases" && !plan.pro)} onClick={() => void purchase(g.id)} title={short > 0 ? `${short} more XP needed` : undefined}>
                   {busy === g.id ? <span className="ac-spin" aria-hidden /> : null}
                   <Icon name="xp" size={16} /> {g.cost}
                 </button>

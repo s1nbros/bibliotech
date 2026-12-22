@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "stripe:check": "node --import tsx --env-file=.env.local scripts/check-sandbox.ts",
+    "stripe:listen": "node --import tsx --env-file=.env.local scripts/listen-sandbox.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
@@ -18,14 +21,18 @@
     "perfect-freehand": "^1.2.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "stripe": "^23.4.0",
     "three": "^0.187.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/node": "^22.20.8",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^5.0.4",
+    "fake-indexeddb": "^6.2.9",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.3",
     "vite": "^7.3.1"
   }

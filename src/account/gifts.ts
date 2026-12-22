@@ -15,7 +15,7 @@ export const GIFTS: Gift[] = [
   { id: "candles", name: "Candlelight", blurb: "Tall candles flicker on every reading table.", cost: 200, icon: "candle" },
   { id: "gold", name: "Gilded spines", blurb: "Your book titles are stamped in gold leaf.", cost: 300, icon: "gilded" },
   { id: "night", name: "Winter night", blurb: "Switch the room to a starry evening, lamps aglow.", cost: 400, icon: "moon" },
-  { id: "cases", name: "Four more bookcases", blurb: "The room can grow to 20 bookcases instead of 16.", cost: 500, icon: "bookcase" },
+  { id: "cases", name: "Four more bookcases", blurb: "With Pro, grow from 16 to 20 bookcases. Requires an active Pro plan.", cost: 500, icon: "bookcase" },
 ];
 
 /** XP for checking in on the n-th day of a streak (mirrors public.visit_xp). */

@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import "./library.css";
 import "../account/account.css";
 import type { Book, Mode, Shelf, ShelfView } from "./types";
-import { colorForSlot, MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./topics";
-import { addCopy, deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
+import { usePlan } from "../account/Plan";
+import { FREE, limitsFor } from "./limits";
+import { colorForSlot, MAX_BOOKS_PER_SHELF, SLOTS_PER_CASE } from "./topics";
+import { addCopy, insertBook, insertShelf, deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
 import Reader from "./Reader";
 import { useStudyRadio } from "./StudyRadio";
@@ -103,8 +105,21 @@ export default function LibraryApp() {
     if (linkReturn.recovery) setAuth("reset");
     else if (linkReturn.error) setAuth("login");
   }, [linkReturn]);
+  useEffect(() => {
+    if (!reader || reader.guest || welcome || !ready) return;
+    const url = new URL(window.location.href);
+    const result = url.searchParams.get("billing");
+    if (!result) return;
+    url.searchParams.delete("billing");
+    history.replaceState(history.state, "", url);
+    setHub("card");
+    if (result === "cancel") setToast({ title: "Checkout canceled. Your plan is unchanged." });
+  }, [reader, welcome, ready]);
   const owned = useMemo(() => new Set(reader?.gifts ?? []), [reader]);
-  const maxCases = owned.has("cases") ? MAX_CASES + 4 : MAX_CASES;
+  const plan = usePlan(reader);
+  const limits = limitsFor(plan.pro, owned.has("cases"));
+  const verifiedLimits = async () => plan.pro && await plan.refresh() ? limits : FREE;
+  const maxCases = limits.shelves;
 
   const gifts = useMemo(
     () => ({
@@ -118,8 +133,8 @@ export default function LibraryApp() {
   const giftsRef = useRef(gifts);
   giftsRef.current = gifts;
 
-  const state = useRef({ mode, books, shelves, moving });
-  state.current = { mode, books, shelves, moving };
+  const state = useRef({ mode, books, shelves, moving, limits });
+  state.current = { mode, books, shelves, moving, limits };
 
   const views = useMemo(() => buildViews(shelves, books), [shelves, books]);
 
@@ -241,6 +256,7 @@ export default function LibraryApp() {
               if (state.current.moving) return;
               const book = state.current.books.find((b) => b.shelfId === shelfId && b.slot === slot);
               if (book) void openBook(book);
+              else if (state.current.books.filter(b => b.shelfId === shelfId).length >= state.current.limits.books) setHub("card");
               else setModal({ kind: "name-book", shelfId, slot });
             },
             onHover: setHover,
@@ -335,12 +351,18 @@ export default function LibraryApp() {
       copy[i] = book;
       return copy;
     });
-    void saveBook(book);
+    void saveBook(book, state.current.limits).catch((error: Error) => {
+      setToast({ title: "Changes weren’t saved", sub: error.message, bad: true });
+    });
   }, []);
+
+  const persistShelf = (shelf: Shelf) => saveShelf(shelf).catch((error: Error) => {
+    setToast({ title: "Shelf changes weren’t saved", sub: error.message, bad: true });
+  });
 
   const updateShelf = (shelf: Shelf) => {
     setShelves((all) => all.map((s) => (s.id === shelf.id ? shelf : s)));
-    void saveShelf(shelf);
+    void persistShelf(shelf);
   };
 
   /** Engraves the plaque of a new or unnamed bookcase, then walks up to it. */
@@ -349,7 +371,7 @@ export default function LibraryApp() {
     if (!s) return;
     const next = state.current.shelves.map((x) => (x.id === shelfId ? { ...x, title } : x));
     setShelves(next);
-    await saveShelf({ ...s, title });
+    await persistShelf({ ...s, title });
     void sceneRef.current?.setShelves(buildViews(next, state.current.books));
     await focusShelf(shelfId);
   };
@@ -360,13 +382,18 @@ export default function LibraryApp() {
     if (!scene || state.current.moving || state.current.shelves.length >= maxCases) return;
     const order = Math.max(-1, ...state.current.shelves.map((s) => s.order)) + 1;
     const shelf: Shelf = { id: uid(), title, slotCount: SLOTS_PER_CASE, order };
-    const next = [...state.current.shelves, shelf];
     setMoving(true);
+    try { await insertShelf(shelf, state.current.shelves.length >= FREE.shelves ? await verifiedLimits() : FREE); }
+    catch (e) {
+      setMoving(false);
+      setToast({ title: "Couldn’t add a shelf", sub: e instanceof Error ? e.message : "Please try again.", bad: true });
+      return;
+    }
+    const next = [...state.current.shelves, shelf];
     setHover(null);
     // start growing before React re-renders, so this call is the one that animates
     const grown = scene.setShelves(buildViews(next, state.current.books));
     setShelves(next);
-    await saveShelf(shelf);
     await grown;
     setMoving(false);
     state.current.moving = false;
@@ -403,7 +430,7 @@ export default function LibraryApp() {
     setShelves(next);
     setBooks(nextBooks);
     await deleteShelf(shelfId);
-    if (moved) await saveShelf(moved);
+    if (moved) await persistShelf(moved);
     await shrunk;
     setMoving(false);
     state.current.moving = false;
@@ -416,6 +443,7 @@ export default function LibraryApp() {
 
   const addBook = () => {
     if (!currentShelf || !currentView) return;
+    if (currentView.slots.filter(s => s.title).length >= limits.books) { setHub("card"); return; }
     const blank = currentView.slots.find((s) => !s.title);
     if (blank) {
       setModal({ kind: "name-book", shelfId: currentShelf.id, slot: blank.slot });
@@ -438,9 +466,14 @@ export default function LibraryApp() {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
+    const used = state.current.books.filter(b => b.shelfId === shelfId).length;
+    try { await insertBook(book, used >= FREE.books ? await verifiedLimits() : FREE); }
+    catch (e) {
+      setToast({ title: "Couldn’t add this book", sub: e instanceof Error ? e.message : "Please try again.", bad: true });
+      return;
+    }
     const nextBooks = [...state.current.books, book];
     setBooks(nextBooks);
-    await saveBook(book);
     void sceneRef.current?.setShelves(buildViews(state.current.shelves, nextBooks));
     if (state.current.mode.name !== "shelf" || state.current.mode.shelfId !== shelfId) {
       await focusShelf(shelfId);
@@ -519,12 +552,12 @@ export default function LibraryApp() {
             <li>
               <button
                 className="bt-dir-item bt-dir-add"
-                onClick={() => setModal({ kind: "new-shelf" })}
-                disabled={moving || shelves.length >= maxCases}
-                title={shelves.length >= maxCases ? "The room is as big as it gets" : "The room grows to make space"}
+                onClick={() => shelves.length >= maxCases ? setHub("card") : setModal({ kind: "new-shelf" })}
+                disabled={moving || (plan.pro && shelves.length >= maxCases)}
+                title={shelves.length >= maxCases ? plan.pro ? "The room is as big as it gets" : "Free includes four shelves" : "The room grows to make space"}
               >
                 <span aria-hidden>＋</span>
-                <span className="bt-dir-name">Add a bookcase</span>
+                <span className="bt-dir-name">{!plan.pro && shelves.length >= maxCases ? "More shelves with Pro" : "Add a bookcase"}</span>
               </button>
             </li>
           </ul>
@@ -559,7 +592,7 @@ export default function LibraryApp() {
             <div>
               <h1>{currentShelf.title}</h1>
               <p>
-                {currentView.slots.filter((s) => s.title).length} of {currentView.slots.length} books named · click a
+                {currentView.slots.filter((s) => s.title).length} of {limits.books} books · click a
                 book to open it
               </p>
             </div>
@@ -573,7 +606,7 @@ export default function LibraryApp() {
               onClick={addBook}
               disabled={moving || currentView.slots.filter((s) => s.title).length >= MAX_BOOKS_PER_SHELF}
             >
-              <span aria-hidden>＋</span> Add a book
+              <span aria-hidden>＋</span> {!plan.pro && currentView.slots.filter(s => s.title).length >= limits.books ? "More books with Pro" : "Add a book"}
             </button>
             <button className="bt-rename-shelf" onClick={() => setModal({ kind: "rename-shelf", shelfId: currentShelf.id })}>
               Rename shelf
@@ -642,6 +675,9 @@ export default function LibraryApp() {
         <Reader
           key={readingBook.id}
           radio={radio}
+          limits={limits}
+          verifyPro={plan.refresh}
+          onPlan={() => void closeReader().then(() => setHub("card"))}
           book={readingBook}
           shelfTitle={currentShelf.title}
           onSave={persistBook}
@@ -680,10 +716,11 @@ export default function LibraryApp() {
       {hub && reader && !showIntro && (
         <Hub
           tab={hub}
+          plan={plan}
           room={{
-            shelves, books, maxCases,
+            shelves, books, limits,
             saveCopy: async (copy, destination) => {
-              await addCopy(copy, maxCases, destination);
+              await addCopy(copy, await verifiedLimits(), destination);
               const [nextShelves, nextBooks] = await Promise.all([loadShelves(), loadBooks()]);
               setShelves(nextShelves);
               setBooks(nextBooks);

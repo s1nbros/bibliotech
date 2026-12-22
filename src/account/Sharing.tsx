@@ -3,12 +3,12 @@ import type { Friend } from "./service";
 import { listShares, receiveCopy, removeCopy, sendCopy, type Share } from "./shareService";
 import type { Book, Shelf } from "../library/types";
 import type { Copy, ShareKind } from "../library/copies";
-import { MAX_BOOKS_PER_SHELF } from "../library/topics";
+import { copyLimit, type Limits } from "../library/limits";
 
 export type Room = {
   shelves: Shelf[];
   books: Book[];
-  maxCases: number;
+  limits: Limits;
   saveCopy: (copy: Copy, destination?: string) => Promise<void>;
 };
 type Props = { readerId: string; friends: Friend[]; room: Room };
@@ -31,8 +31,8 @@ export default function Sharing({ readerId, friends, room }: Props) {
   const selected = (kind === "book" ? books : shelves).find(b => b.id === item);
   const title = kind === "library" ? "Entire library" : selected?.title;
   const count = kind === "library" ? books.length : kind === "book" ? 1 : books.filter(b => b.shelfId === item).length;
-  const available = shelves.filter(s => books.filter(b => b.shelfId === s.id).length < MAX_BOOKS_PER_SHELF);
-  const free = Math.max(0, room.maxCases - shelves.length);
+  const available = shelves.filter(s => books.filter(b => b.shelfId === s.id).length < room.limits.books);
+  const free = Math.max(0, room.limits.shelves - shelves.length);
   const contacts = friends.map(f => f.id).join(",");
   useEffect(() => {
     let active = true;
@@ -80,6 +80,7 @@ export default function Sharing({ readerId, friends, room }: Props) {
     if (!sent && !person) return null;
     const type = file.split(".").pop() as ShareKind;
     const copy = review?.path === s.path ? review.copy : null;
+    const problem = copy && copyLimit(copy, room.limits);
     const full = copy && !destination && free < copy.length;
     return (
       <div key={s.path} className="ac-copy">
@@ -99,12 +100,12 @@ export default function Sharing({ readerId, friends, room }: Props) {
               {available.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
             </select>
           </label>}
-          {full ? <span>Make room first. This copy needs {copy.length} free bookcase {copy.length === 1 ? "space" : "spaces"}.</span>
+          {problem ? <span>{problem} The copy will stay in your inbox.</span> : full ? <span>Make room first. This copy needs {copy.length} free bookcase {copy.length === 1 ? "space" : "spaces"}.</span>
             : <span>Saved copies are yours to edit. Your existing books stay in place.</span>}
         </>}
         <div className="ac-copy-actions">
           {copy ? <>
-            <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={!!full} onClick={() => void act("Saving…", save)}>Add to library</button>
+            <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={!!full || !!problem} onClick={() => void act("Saving…", save)}>Add to library</button>
             <button className="ac-btn ac-btn-ghost ac-btn-sm" onClick={() => setReview(null)}>Cancel</button>
           </> : <>
             {!sent && <button className="ac-btn ac-btn-primary ac-btn-sm" onClick={() => void act("Opening…", async () => {
