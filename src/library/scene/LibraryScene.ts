@@ -428,6 +428,9 @@ export class LibraryScene {
   } | null = null;
   private readerHovered = false;
   private beamMat: THREE.ShaderMaterial | null = null;
+  /** Every shaft of sunlight: the great window's and one for each window along the wing. */
+  private beamMats: THREE.ShaderMaterial[] = [];
+  private beamGeo: THREE.BufferGeometry | null = null;
   private shelvesShown = false;
 
   private woodTex: THREE.Texture | null = null;
@@ -1234,11 +1237,27 @@ export class LibraryScene {
       g.add(pillow);
     }
     this.smallBooks(g, 0.3, 0.54, 0.3, 3, 5150);
+    // its own shaft of sunlight, like the great window's, ending where the wing opens into the hall
+    g.add(this.makeSunbeam(ZB + WING_D));
     return g;
   }
 
-  /** A soft volume of light from the window, fading as it falls into the hall. */
-  private makeSunbeam() {
+  /**
+   * A soft volume of light from a window, fading as it falls into the room.
+   * front: the world z past which it is cut off (the great window's follows the hall as it grows).
+   */
+  private makeSunbeam(front?: number) {
+    const mat = this.beamMaterial(front ?? 1000);
+    if (front === undefined) this.beamMat = mat;
+    this.beamGeo ??= this.sunbeamGeometry();
+    const beam = new THREE.Mesh(this.beamGeo, mat);
+    beam.userData.noShadow = true;
+    beam.userData.sharedGeo = true;
+    beam.frustumCulled = false;
+    return beam;
+  }
+
+  private sunbeamGeometry() {
     const w = WIN.w * 0.92;
     const y0 = WIN.bottom + 0.2;
     const y1 = WIN.spring + 1.6;
@@ -1290,8 +1309,17 @@ export class LibraryScene {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    return geo;
+  }
+
+  private beamMaterial(front: number) {
+    const d = this.daylight;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uColor: { value: new THREE.Color(1.0, 0.72, 0.4) }, uStrength: { value: 0.05 }, uFront: { value: 1000 } },
+      uniforms: {
+        uColor: { value: d ? d.beamColor.clone() : new THREE.Color(1.0, 0.72, 0.4) },
+        uStrength: { value: this.beamMat?.uniforms.uStrength.value ?? 0.05 },
+        uFront: { value: front },
+      },
       vertexShader: `varying vec2 vUv; varying vec3 vWorld; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position,1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: `varying vec2 vUv; varying vec3 vWorld; uniform vec3 uColor; uniform float uStrength; uniform float uFront;
         void main(){
@@ -1308,11 +1336,8 @@ export class LibraryScene {
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const beam = new THREE.Mesh(geo, mat);
-    this.beamMat = mat;
-    beam.userData.noShadow = true;
-    beam.frustumCulled = false;
-    return beam;
+    this.beamMats.push(mat);
+    return mat;
   }
 
   /* ---------------------------------------------------------------- */
@@ -1532,7 +1557,7 @@ export class LibraryScene {
       const p = this.placed.get(key);
       if (p) this.put(l, p);
     }
-    if (this.beamMat) (this.beamMat.uniforms.uColor.value as THREE.Color).copy(d.beamColor);
+    for (const m of this.beamMats) (m.uniforms.uColor.value as THREE.Color).copy(d.beamColor);
     this.renderer.toneMappingExposure = d.exposure;
     for (const obj of this.pieces.values()) this.tintWindows(obj);
     this.shadowsDirty = true;
@@ -3167,6 +3192,8 @@ export class LibraryScene {
       const u = this.beamMat.uniforms.uStrength;
       const want = (this.daylight?.beam ?? 1) * (this.mode === "hall" || this.growing ? 0.05 : 0.018);
       u.value += (want - u.value) * Math.min(1, dt * 3);
+      // the wing's beams face the camera more squarely: a little softer, so they read like the great window's
+      for (const m of this.beamMats) m.uniforms.uStrength.value = m === this.beamMat ? u.value : u.value * 0.65;
     }
     if (this.hearth?.root.parent && this.hearth.root.visible) {
       const flicker = this.hearth.animate(t, this.reducedMotion.matches);
