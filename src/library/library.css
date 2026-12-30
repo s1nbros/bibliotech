@@ -1502,7 +1502,8 @@
   justify-content: flex-end;
   background: none;
 }
-.bt-topbar-min .ac-me {
+.bt-topbar-min .ac-me,
+.bt-topbar-min .ac-studying {
   pointer-events: auto;
 }
 

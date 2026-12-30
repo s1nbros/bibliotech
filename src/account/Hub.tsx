@@ -5,6 +5,7 @@ import Sharing, { type Room } from "./Sharing";
 import { CardFace } from "./LibraryCard";
 import { Icon } from "../ui/Icon";
 import InstallButton from "../app/InstallButton";
+import { StudyWindow, StudyingNow, type Together } from "./Together";
 import { GIFTS, addDays, levelFor, today, type GiftId } from "./gifts";
 
 export type HubTab = "card" | "gifts" | "friends";
@@ -23,6 +24,7 @@ type Props = {
   onSignOut: () => void;
   night: boolean;
   onNight: (on: boolean) => void;
+  together: Together;
 };
 
 export default function Hub(props: Props) {
@@ -299,7 +301,7 @@ function GiftsTab({ reader, buy, night, onNight, plan }: Props) {
 /* Friends                                                             */
 /* ------------------------------------------------------------------ */
 
-function FriendsTab({ reader, onAuth, room }: Props) {
+function FriendsTab({ reader, onAuth, room, together }: Props) {
   const [list, setList] = useState<Friend[] | null>(null);
   const [handle, setHandle] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -372,6 +374,7 @@ function FriendsTab({ reader, onAuth, room }: Props) {
   const friends = (list ?? []).filter((f) => f.status === "friend");
   const incoming = (list ?? []).filter((f) => f.status === "incoming");
   const outgoing = (list ?? []).filter((f) => f.status === "outgoing");
+  const studyingIds = new Set(together.friends.map((f) => f.id));
   // a leaderboard of you and your friends, by live streak
   const board = [
     { id: reader.id, displayName: "You", username: reader.username, streak: liveStreak(reader), xp: reader.xp, me: true, lastVisit: reader.lastVisit },
@@ -419,6 +422,8 @@ function FriendsTab({ reader, onAuth, room }: Props) {
         </>
       )}
 
+      <StudyingNow together={together} />
+
       {list && <Sharing readerId={reader.id} friends={friends} room={room} />}
 
       <h4 className="ac-h4">Streak leaderboard</h4>
@@ -432,6 +437,11 @@ function FriendsTab({ reader, onAuth, room }: Props) {
               <span className="ac-avatar">{f.displayName.slice(0, 1).toUpperCase()}</span>
               <span className="ac-board-name">
                 {f.displayName}
+                {!f.me && studyingIds.has(f.id) && (
+                  <span className="ac-board-window" title="Studying right now">
+                    <StudyWindow size={14} />
+                  </span>
+                )}
                 {f.lastVisit === today() && <em title="Checked in today"> · in today</em>}
               </span>
               <span className="ac-board-level">Lv {levelFor(f.xp).level}</span>

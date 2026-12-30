@@ -44,6 +44,8 @@ type VPage =
 
 type Props = {
   radio: ReactNode;
+  /** Friends studying right now, if any (a small lit window). */
+  studying?: ReactNode;
   limits: Limits;
   verifyPro: () => Promise<boolean>;
   onPlan: () => void;
@@ -96,7 +98,7 @@ function loadInk(): InkSettings {
   }
 }
 
-export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTitle, onSave, onClose, onRename, onDelete, goto, onSearch }: Props) {
+export default function Reader({ radio, studying, limits, verifyPro, onPlan, book, shelfTitle, onSave, onClose, onRename, onDelete, goto, onSearch }: Props) {
   const [index, setIndex] = useState(0); // spread index (or page index in single mode)
   const [flip, setFlip] = useState<null | "next" | "prev">(null);
   const [editing, setEditing] = useState(false);
@@ -944,6 +946,7 @@ export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTi
         </div>
         <div className="bt-reader-meta">
           {radio}
+          {studying}
           <button className="bt-linkish bt-reader-search" onClick={onSearch} title="Search your library (Ctrl+K)" aria-label="Search your library">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
               <circle cx="10.5" cy="10.5" r="6.5" />
