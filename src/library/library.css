@@ -1584,3 +1584,699 @@
   .bt-reader-meta .bt-linkish { font-size: 13px; }
   .bt-reader-meta .bt-radio { gap: 5px; padding-right: 6px; }
 }
+
+/* ================================================================ search, import, flashcards */
+.bt-root .bt-search-btn {
+  pointer-events: auto;
+  gap: 7px;
+}
+.bt-ui-dark,
+.bt-search,
+.bt-cards,
+.bt-practise,
+.bt-dropzone {
+  --u-bg: #1c1612;
+  --u-field: #120e0b;
+  --u-line: #3b3028;
+  --u-line-hi: #574739;
+  --u-text: #f2eadf;
+  --u-soft: #a99b8a;
+  --u-brass: #c9a45c;
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+  color: var(--u-text);
+  user-select: text;
+}
+
+/* ---- search ---- */
+.bt-search-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: min(12vh, 96px) 16px 16px;
+  background: rgba(8, 5, 3, 0.55);
+  backdrop-filter: blur(5px);
+  animation: bt-fade 0.15s ease-out both;
+}
+.bt-search {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(620px, 100%);
+  max-height: min(620px, calc(100dvh - 120px));
+  border: 1px solid #2e251f;
+  border-radius: 12px;
+  background: var(--u-bg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+.bt-search-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--u-line);
+  color: var(--u-soft);
+}
+.bt-search-field input {
+  flex: 1;
+  min-width: 0;
+  height: 56px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--u-text);
+  font: 400 17px/1 "IBM Plex Sans", system-ui, sans-serif;
+}
+.bt-search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+.bt-search-field input::placeholder {
+  color: #7d6f60;
+}
+.bt-root .bt-search-close {
+  padding: 4px 8px;
+  border: 1px solid var(--u-line);
+  border-radius: 6px;
+  background: none;
+  color: var(--u-soft);
+  font: 500 12px/1 "IBM Plex Sans", system-ui, sans-serif;
+}
+.bt-search-results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 6px 10px;
+}
+.bt-search-results section + section {
+  margin-top: 4px;
+}
+.bt-search-results h3 {
+  margin: 10px 10px 4px;
+  font: 600 11.5px/1 "IBM Plex Sans", system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--u-soft);
+}
+.bt-search-note {
+  margin: 18px 14px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--u-soft);
+}
+.bt-root .bt-hit {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+}
+.bt-root .bt-hit.is-active {
+  background: rgba(201, 164, 92, 0.12);
+}
+.bt-hit-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--u-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bt-hit-page {
+  color: var(--u-soft);
+  font-weight: 400;
+}
+.bt-hit-spine {
+  flex: none;
+  width: 6px;
+  height: 16px;
+  border-radius: 2px;
+}
+.bt-hit-sub,
+.bt-hit-snip {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--u-soft);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.bt-hit-snip mark {
+  background: rgba(201, 164, 92, 0.28);
+  color: var(--u-text);
+  border-radius: 2px;
+}
+.bt-search-foot {
+  display: flex;
+  gap: 16px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--u-line);
+  font-size: 12px;
+  color: #7d6f60;
+}
+.bt-search-foot kbd {
+  display: inline-block;
+  min-width: 16px;
+  margin-right: 3px;
+  padding: 1px 4px;
+  border: 1px solid var(--u-line);
+  border-radius: 4px;
+  font: inherit;
+  text-align: center;
+}
+@media (max-width: 560px), (pointer: coarse) {
+  .bt-search-wrap {
+    padding: 10px;
+  }
+  .bt-search {
+    max-height: calc(100dvh - 20px);
+  }
+  .bt-search-foot {
+    display: none;
+  }
+}
+
+/* ---- the hall list: practise and import ---- */
+.bt-root .bt-dir-cards .bt-dir-n {
+  background: var(--brass);
+  color: #1c140f;
+}
+
+/* ---- dropping files on the room ---- */
+.bt-dropzone {
+  position: absolute;
+  inset: 0;
+  z-index: 65;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: rgba(8, 5, 3, 0.55);
+  animation: bt-fade 0.12s ease-out both;
+}
+.bt-dropzone > div {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 34px 46px;
+  border: 2px dashed rgba(201, 164, 92, 0.7);
+  border-radius: 16px;
+  background: rgba(28, 22, 18, 0.9);
+  text-align: center;
+}
+.bt-dropzone strong {
+  font-size: 19px;
+  font-weight: 600;
+}
+.bt-dropzone span {
+  font-size: 14px;
+  color: var(--u-soft);
+}
+
+/* ---- the import window (inside the plain .ac-auth dialog) ---- */
+.bt-import {
+  width: min(440px, 100%);
+  display: grid;
+  gap: 14px;
+}
+.bt-import h2,
+.bt-import .ac-auth-sub {
+  margin-bottom: 0;
+}
+.bt-import-files {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px dashed var(--a-line-hi);
+  border-radius: 10px;
+}
+.bt-import-files ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.bt-import-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.bt-import-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bt-import-size,
+.bt-import-empty {
+  color: var(--a-soft);
+  font-size: 13px;
+}
+.bt-import-empty {
+  margin: 0;
+}
+.bt-root .bt-import-x {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--a-soft);
+  font-size: 18px;
+  line-height: 1;
+}
+.bt-root .bt-import-x:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--a-text);
+}
+.bt-import-pick {
+  display: flex;
+  gap: 8px;
+}
+.bt-import-pick .ac-auth-secondary {
+  flex: 1;
+  height: 40px;
+}
+.bt-import .ac-field select {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--a-line);
+  border-radius: 8px;
+  background: var(--a-field);
+  color: var(--a-text);
+  font: 400 16px "IBM Plex Sans", system-ui, sans-serif;
+  color-scheme: dark;
+}
+.bt-import-busy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--a-soft);
+}
+.bt-import-limit {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(201, 164, 92, 0.1);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.bt-import-limit p {
+  margin: 0;
+}
+
+/* ---- flashcards panel in an open book ---- */
+.bt-due-dot {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--brass);
+  color: #1c140f;
+  font: 600 11px/1 "IBM Plex Sans", system-ui, sans-serif;
+  vertical-align: 1px;
+}
+.bt-cards {
+  position: absolute;
+  top: 64px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 35;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100% - 24px));
+  border: 1px solid #2e251f;
+  border-radius: 12px;
+  background: var(--u-bg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: bt-fade 0.18s ease-out both;
+}
+.bt-cards-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 16px 12px;
+  background: var(--u-bg);
+  border-bottom: 1px solid var(--u-line);
+}
+.bt-cards-head div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.bt-cards-head strong {
+  font-size: 17px;
+  font-weight: 600;
+}
+.bt-cards-head span {
+  font-size: 13px;
+  color: var(--u-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bt-cards-practise {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--u-line);
+}
+.bt-cards-practise p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: #d6cbbb;
+}
+.bt-card-form {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--u-line);
+}
+.bt-card-form label {
+  display: grid;
+  gap: 5px;
+}
+.bt-card-form label span {
+  font-size: 13px;
+  font-weight: 500;
+  color: #d6cbbb;
+}
+.bt-cards textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  padding: 9px 11px;
+  border: 1px solid var(--u-line);
+  border-radius: 8px;
+  background: var(--u-field);
+  color: var(--u-text);
+  font: 400 15px/1.4 "IBM Plex Sans", system-ui, sans-serif;
+  resize: vertical;
+  outline: none;
+}
+.bt-cards textarea:focus {
+  border-color: var(--u-brass);
+  box-shadow: 0 0 0 1px var(--u-brass);
+}
+.bt-cards textarea::placeholder {
+  color: #6f6255;
+}
+.bt-card-tip {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--u-soft);
+}
+.bt-card-list {
+  margin: 0;
+  padding: 6px 0 10px;
+  list-style: none;
+}
+.bt-card-item {
+  display: grid;
+  gap: 8px;
+  padding: 11px 16px;
+}
+.bt-card-item + .bt-card-item {
+  border-top: 1px solid rgba(59, 48, 40, 0.6);
+}
+.bt-card-text {
+  display: grid;
+  gap: 3px;
+  font-size: 14.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bt-card-text b {
+  font-weight: 600;
+}
+.bt-card-text span {
+  color: var(--u-soft);
+}
+.bt-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+.bt-card-meta .bt-cstage {
+  margin-right: auto;
+}
+.bt-cstage {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--u-soft);
+}
+.bt-cstage-learning {
+  background: rgba(201, 164, 92, 0.14);
+  color: #e3c682;
+}
+.bt-cstage-known {
+  background: rgba(124, 170, 120, 0.16);
+  color: #a9cf9f;
+}
+.bt-card-item.is-editing .bt-card-meta {
+  justify-content: flex-end;
+}
+@media (max-width: 560px) {
+  .bt-cards {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 82dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* ---- practising ---- */
+.bt-practise-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 75;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(8, 5, 3, 0.72);
+  backdrop-filter: blur(6px);
+  animation: bt-fade 0.2s ease-out both;
+}
+.bt-practise {
+  box-sizing: border-box;
+  display: grid;
+  gap: 18px;
+  width: min(560px, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 18px 22px 24px;
+  border: 1px solid #2e251f;
+  border-radius: 14px;
+  background: var(--u-bg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+.bt-practise-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--u-soft);
+}
+.bt-practise-head > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--u-text);
+  font-weight: 500;
+}
+.bt-practise-bar {
+  height: 3px;
+  margin-top: -8px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.bt-practise-bar span {
+  display: block;
+  height: 100%;
+  background: var(--u-brass);
+  transition: width 0.3s ease;
+}
+.bt-flashcard {
+  position: relative;
+  min-height: 230px;
+  perspective: 1400px;
+}
+.bt-flashcard-face {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 26px 28px;
+  border-radius: 12px;
+  background: #f4ead6 url("/assets/library/paper.webp") center / 360px;
+  color: #2b2118;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(80, 55, 30, 0.15);
+  backface-visibility: hidden;
+  transition: transform 0.45s cubic-bezier(0.3, 0.7, 0.2, 1);
+  overflow-y: auto;
+}
+.bt-flashcard-back {
+  transform: rotateY(180deg);
+}
+.bt-flashcard.is-flipped .bt-flashcard-front {
+  transform: rotateY(-180deg);
+}
+.bt-flashcard.is-flipped .bt-flashcard-back {
+  transform: rotateY(0);
+}
+.bt-flashcard-label {
+  font: 600 11.5px/1 "IBM Plex Sans", system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8a6a3f;
+}
+.bt-flashcard p {
+  margin: 0;
+  font: 500 23px/1.35 var(--serif-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.bt-flashcard .bt-flashcard-q {
+  font-size: 15px;
+  color: #7a6650;
+}
+.bt-practise-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 62px;
+}
+.bt-practise-hint {
+  font-size: 13px;
+  color: var(--u-soft);
+}
+.bt-grades {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.bt-root .bt-grade {
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  padding: 11px 6px;
+  border: 1px solid var(--u-line-hi);
+  border-radius: 10px;
+  background: transparent;
+  font-family: "IBM Plex Sans", system-ui, sans-serif;
+}
+.bt-root .bt-grade:hover,
+.bt-root .bt-grade:focus-visible {
+  background: rgba(255, 255, 255, 0.05);
+}
+.bt-grade b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.bt-grade span {
+  font-size: 12px;
+  color: var(--u-soft);
+}
+.bt-grade-again b {
+  color: #e8a090;
+}
+.bt-grade-good {
+  border-color: rgba(201, 164, 92, 0.6) !important;
+}
+.bt-grade-good b {
+  color: #e3c682;
+}
+.bt-practise-done {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 24px 6px 6px;
+  text-align: center;
+}
+.bt-practise-done h3 {
+  margin: 0;
+  font: 600 24px/1.2 var(--serif-display);
+}
+.bt-practise-done p {
+  margin: 0 0 8px;
+  max-width: 400px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: #d6cbbb;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bt-flashcard-face {
+    transition: none;
+  }
+}
+.bt-search-field input:focus,
+.bt-search-field input:focus-visible {
+  outline: none;
+}
+.bt-reader-meta .bt-linkish {
+  white-space: nowrap;
+}
+.bt-reader-search {
+  display: inline-grid;
+  place-items: center;
+}
+@media (max-width: 720px) {
+  .bt-shelf-actions {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 12px;
+  }
+  .bt-shelf-actions .bt-add-book {
+    white-space: nowrap;
+    padding: 11px 18px 11px 16px;
+  }
+  .bt-shelf-actions .bt-rename-shelf {
+    white-space: nowrap;
+  }
+}

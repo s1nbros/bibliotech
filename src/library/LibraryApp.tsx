@@ -1,7 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import "./library.css";
 import "../account/account.css";
-import type { Book, Mode, Shelf, ShelfView } from "./types";
+import type { Book, Card, Mode, Page, Shelf, ShelfView } from "./types";
+import Search from "./Search";
+import type { Hit } from "./search";
+import { isDue } from "./cards";
+import type { PractiseItem } from "./Flashcards";
 import { usePlan } from "../account/Plan";
 import { FREE, limitsFor } from "./limits";
 import { colorForSlot, MAX_BOOKS_PER_SHELF, SLOTS_PER_CASE } from "./topics";
@@ -23,6 +27,9 @@ const ASSETS = "/assets/library";
 // the book reader (editor, pen, importers) is loaded once the room is up, not on the first visit
 const loadReader = () => import("./Reader");
 const Reader = lazy(loadReader);
+// making a book from a file, and practising cards from the hall, load when first used
+const ImportDialog = lazy(() => import("./ImportDialog"));
+const Practise = lazy(() => import("./Flashcards").then((m) => ({ default: m.Practise })));
 
 type Modal =
   | { kind: "name-book"; shelfId: string; slot: number }
@@ -102,6 +109,12 @@ export default function LibraryApp() {
   const [night, setNight] = useState(() => stored("bt-night") === "1");
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [toast, setToast] = useState<{ title: string; sub?: string; bad?: boolean } | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [importing, setImporting] = useState<{ files?: File[]; shelfId?: string } | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const [practise, setPractise] = useState<PractiseItem[] | null>(null);
+  /** Where to open the next book: a page from search, or its flashcards. */
+  const [goto, setGoto] = useState<{ bookId: string; page?: number; cards?: boolean; n: number } | null>(null);
   const { reader, refresh, scan, buy, signOut, linkReturn, clearLinkReturn } = useReader();
   // back from a password reset email: ask for the new password; back from a failed sign-in: say why
   useEffect(() => {
@@ -465,23 +478,26 @@ export default function LibraryApp() {
     setModal({ kind: "name-book", shelfId: currentShelf.id, slot });
   };
 
-  const createBook = async (shelfId: string, slot: number, title: string) => {
+  /** quiet: errors are thrown to the caller instead of shown; onInserted runs once the book is saved, before it opens. */
+  const createBook = async (shelfId: string, slot: number, title: string, pages: Page[] = [], opts: { quiet?: boolean; onInserted?: () => void } = {}) => {
     const book: Book = {
       id: uid(),
       shelfId,
       slot,
       title,
       color: colorForSlot(slot),
-      pages: [],
+      pages,
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
     const used = state.current.books.filter(b => b.shelfId === shelfId).length;
-    try { await insertBook(book, used >= FREE.books ? await verifiedLimits() : FREE); }
+    try { await insertBook(book, used >= FREE.books || pages.length > FREE.pages ? await verifiedLimits() : FREE); }
     catch (e) {
+      if (opts.quiet) throw e;
       setToast({ title: "Couldn’t add this book", sub: e instanceof Error ? e.message : "Please try again.", bad: true });
       return;
     }
+    opts.onInserted?.();
     const nextBooks = [...state.current.books, book];
     setBooks(nextBooks);
     void sceneRef.current?.setShelves(buildViews(state.current.shelves, nextBooks));
@@ -491,7 +507,91 @@ export default function LibraryApp() {
     await openBook(book);
   };
 
+  /** A new book made from files: it takes the first free place on the chosen bookcase, then opens. */
+  const importBook = async (shelfId: string, title: string, pages: Page[]) => {
+    const shelf = state.current.shelves.find((s) => s.id === shelfId);
+    const view = buildViews(state.current.shelves, state.current.books).find((v) => v.id === shelfId);
+    if (!shelf || !view) throw new Error("That bookcase is no longer here.");
+    let slot = view.slots.find((x) => !x.title)?.slot;
+    if (slot === undefined) {
+      if (view.slots.length >= MAX_BOOKS_PER_SHELF) throw new Error("That bookcase is full. Choose another one.");
+      slot = view.slots.length;
+      const grown = { ...shelf, slotCount: slot + 1 };
+      setShelves((all) => all.map((s) => (s.id === shelf.id ? grown : s)));
+      state.current.shelves = state.current.shelves.map((s) => (s.id === shelf.id ? grown : s));
+      await saveShelf(grown);
+    }
+    await createBook(shelfId, slot, title, pages, { quiet: true, onInserted: () => setImporting(null) });
+  };
+
+  /** Goes to a book from anywhere (the hall, a bookcase, another open book), optionally at a page or its cards. */
+  const goToBook = async (target: Book, at?: { page?: number; cards?: boolean }) => {
+    const book = state.current.books.find((b) => b.id === target.id) ?? target;
+    setGoto(at ? { bookId: book.id, ...at, n: Date.now() } : null);
+    const m = state.current.mode;
+    if (m.name === "reading" && m.bookId === book.id) return;
+    let here: string | null = m.name === "shelf" ? m.shelfId : null;
+    if (m.name === "reading") {
+      await closeReader();
+      state.current.moving = false;
+      here = m.shelfId;
+    }
+    if (here !== book.shelfId) {
+      await focusShelf(book.shelfId);
+      state.current.moving = false;
+    }
+    await openBook(book);
+  };
+
+  const pickHit = async (hit: Hit) => {
+    setSearchOpen(false);
+    if (state.current.moving) return;
+    if (hit.kind === "shelf") {
+      const m = state.current.mode;
+      if (m.name === "reading") {
+        await closeReader();
+        state.current.moving = false;
+        if (m.shelfId === hit.shelfId) return;
+      } else if (m.name === "shelf" && m.shelfId === hit.shelfId) return;
+      await focusShelf(hit.shelfId);
+      return;
+    }
+    await goToBook(hit.book, hit.kind === "page" ? { page: hit.page } : hit.kind === "card" ? { cards: true } : undefined);
+  };
+
+  // every card due today, across the whole library
+  const dueItems = useMemo<PractiseItem[]>(() => {
+    const named = new Set(shelves.filter((s) => s.title).map((s) => s.id));
+    return books
+      .filter((b) => named.has(b.shelfId))
+      .flatMap((b) => (b.cards ?? []).filter((c) => isDue(c)).map((card) => ({ card, bookId: b.id, bookTitle: b.title })));
+  }, [books, shelves]);
+
+  const rateCard = (bookId: string, card: Card) => {
+    const book = state.current.books.find((b) => b.id === bookId);
+    if (!book) return;
+    const next = { ...book, cards: (book.cards ?? []).map((c) => (c.id === card.id ? card : c)), updatedAt: Date.now() };
+    state.current.books = state.current.books.map((b) => (b.id === bookId ? next : b));
+    persistBook(next);
+  };
+
+  // search from anywhere: Ctrl+K or ⌘K, or "/" when not typing
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT");
+      const combo = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k";
+      if (!combo && (e.key !== "/" || typing)) return;
+      if (!ready || welcome || state.current.mode.name === "intro") return;
+      e.preventDefault();
+      setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ready, welcome]);
+
   const closeReader = async () => {
+    setGoto(null);
     const scene = sceneRef.current;
     if (!scene || mode.name !== "reading") return;
     setReaderOpen(false);
@@ -515,15 +615,38 @@ export default function LibraryApp() {
   };
 
   const showIntro = welcome || mode.name === "intro";
+  // files can be dropped on the room in the hall or at a bookcase (an open book takes its own drops)
+  const canDrop = () => ready && !showIntro && !readerOpen && !modal && !importing && (mode.name === "hall" || mode.name === "shelf");
   const radio = useStudyRadio(!showIntro);
 
   return (
-    <div className="bt-root">
+    <div
+      className="bt-root"
+      onDragOver={(e) => {
+        if (!canDrop() || !e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        if (!dropping) setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.relatedTarget === null || !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!canDrop()) return;
+        e.preventDefault();
+        setDropping(false);
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length) setImporting({ files, shelfId: mode.name === "shelf" ? mode.shelfId : undefined });
+      }}
+    >
       <div ref={mountRef} className="bt-stage" />
       <div className="bt-vignette" aria-hidden />
 
       {!showIntro && !readerOpen && reader && (
         <header className="bt-topbar bt-topbar-min">
+          <button className="ac-chip bt-search-btn" onClick={() => setSearchOpen(true)} aria-label="Search your library (Ctrl+K)" title="Search (Ctrl+K)">
+            <SearchIcon />
+            <span className="ac-chip-label">Search</span>
+          </button>
           {radio}
           <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your profile: library card, gifts, friends and log out">
             <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
@@ -559,6 +682,23 @@ export default function LibraryApp() {
                 </button>
               </li>
             ))}
+            {dueItems.length > 0 && (
+              <li>
+                <button className="bt-dir-item bt-dir-cards" onClick={() => setPractise(dueItems)} disabled={moving} title="Practise the flashcards that are due today">
+                  <CardsIcon />
+                  <span className="bt-dir-name">Practise cards</span>
+                  <span className="bt-dir-n">{dueItems.length}</span>
+                </button>
+              </li>
+            )}
+            {views.some((v) => v.title) && (
+              <li>
+                <button className="bt-dir-item" onClick={() => setImporting({})} disabled={moving} title="Make a new book from a PDF, slides, a document or photos">
+                  <Icon name="upload" size={18} />
+                  <span className="bt-dir-name">Import a file</span>
+                </button>
+              </li>
+            )}
             <li>
               <button
                 className="bt-dir-item bt-dir-add"
@@ -617,6 +757,14 @@ export default function LibraryApp() {
               disabled={moving || currentView.slots.filter((s) => s.title).length >= MAX_BOOKS_PER_SHELF}
             >
               <span aria-hidden>＋</span> {!plan.pro && currentView.slots.filter(s => s.title).length >= limits.books ? "More books with Pro" : "Add a book"}
+            </button>
+            <button
+              className="bt-rename-shelf"
+              onClick={() => setImporting({ shelfId: currentShelf.id })}
+              disabled={moving}
+              title="Make a new book on this bookcase from a PDF, slides, a document or photos"
+            >
+              Import
             </button>
             <button className="bt-rename-shelf" onClick={() => setModal({ kind: "rename-shelf", shelfId: currentShelf.id })}>
               Rename shelf
@@ -695,8 +843,50 @@ export default function LibraryApp() {
           onClose={() => void closeReader()}
           onRename={() => setModal({ kind: "rename-book", bookId: readingBook.id })}
           onDelete={() => setModal({ kind: "delete-book", bookId: readingBook.id })}
+          onSearch={() => setSearchOpen(true)}
+          goto={goto?.bookId === readingBook.id ? goto : undefined}
         />
         </Suspense>
+      )}
+
+      {searchOpen && !showIntro && <Search shelves={shelves} books={books} onPick={(h) => void pickHit(h)} onClose={() => setSearchOpen(false)} />}
+
+      {importing && (
+        <Suspense fallback={null}>
+          <ImportDialog
+            shelves={shelves}
+            books={books}
+            limits={limits}
+            files={importing.files}
+            shelfId={importing.shelfId}
+            onCreate={importBook}
+            onNewShelf={() => {
+              setImporting(null);
+              setModal({ kind: "new-shelf" });
+            }}
+            onPlan={() => {
+              setImporting(null);
+              setHub("card");
+            }}
+            onClose={() => setImporting(null)}
+          />
+        </Suspense>
+      )}
+
+      {practise && (
+        <Suspense fallback={null}>
+          <Practise items={practise} title="Today's cards" onRate={rateCard} onClose={() => setPractise(null)} />
+        </Suspense>
+      )}
+
+      {dropping && (
+        <div className="bt-dropzone" aria-hidden>
+          <div>
+            <Icon name="upload" size={40} />
+            <strong>Drop to make a new book</strong>
+            <span>PDF, slides, Word, text or photos</span>
+          </div>
+        </div>
       )}
 
       {showIntro && !failed && (
@@ -971,5 +1161,23 @@ function ModalView(props: {
         </div>
       </form>
     </div>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="M15.5 15.5 20 20" />
+    </svg>
+  );
+}
+
+function CardsIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden>
+      <rect x="3.5" y="7" width="13" height="10" rx="2" />
+      <path d="M7.5 7V5.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2" />
+    </svg>
   );
 }

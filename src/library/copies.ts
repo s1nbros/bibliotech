@@ -6,7 +6,7 @@ import { MAX_BOOKS_PER_SHELF, MAX_CASES, SLOTS_PER_CASE } from "./topics";
 import type { Book, Page, Shelf } from "./types";
 
 export type ShareKind = "book" | "shelf" | "library";
-export type Copy = { title: string; slotCount: number; books: Pick<Book, "title" | "slot" | "color" | "pages">[] }[];
+export type Copy = { title: string; slotCount: number; books: Pick<Book, "title" | "slot" | "color" | "pages" | "cards">[] }[];
 const limit = 50 * 1024 * 1024;
 const mime = /^image\/(png|jpeg|jpg|gif|webp|avif|bmp)$/i;
 const invalid = "This copy is damaged or uses an unsupported format.";
@@ -52,6 +52,7 @@ function cleanText(html: string) {
 const color = z.string().regex(/^#[0-9a-f]{6}$/i);
 const image = z.object({ type: z.string().regex(mime), bytes: z.int().min(0).max(limit) });
 const common = {
+  text: z.string().max(50000).optional(),
   source: z.object({ id: z.string().max(128), name: z.string().max(1024), at: z.number().optional() }).optional(),
   ink: z.array(z.object({
     tool: z.enum(["pen", "marker"]), color, size: z.number().positive().max(128), sim: z.boolean().optional(),
@@ -72,6 +73,7 @@ const shelf = z.object({
   books: z.array(z.object({
     title: z.string().trim().min(1).max(160), color,
     slot: z.int().min(0).max(MAX_BOOKS_PER_SHELF - 1), pages: z.array(page).max(10000),
+    cards: z.array(z.object({ front: z.string().max(4000), back: z.string().max(4000) })).max(5000).optional(),
   })).max(MAX_BOOKS_PER_SHELF),
 });
 
@@ -100,14 +102,17 @@ export async function unpackCopy(file: Blob, kind: ShareKind): Promise<Copy> {
   }
   const result = copy.map(s => {
     if (new Set(s.books.map(b => b.slot)).size !== s.books.length) throw new Error(invalid);
-    return { ...s, books: s.books.map(b => ({ ...b, pages: b.pages.map(restore) })) };
+    // flashcards arrive as new cards: the friend starts learning them from the beginning
+    const fresh = (cards: { front: string; back: string }[] | undefined) =>
+      cards?.map((c) => ({ id: uid(), front: c.front, back: c.back, box: 0, due: "", createdAt: Date.now() }));
+    return { ...s, books: s.books.map(b => ({ ...b, pages: b.pages.map(restore), cards: fresh(b.cards) })) };
   });
   if (offset !== file.size) throw new Error(invalid);
   return result;
 }
 
 export function selectCopy(shelves: Shelf[], books: Book[], kind: ShareKind, id: string): Copy {
-  const entry = ({ title, color, pages, slot }: Book) => ({ title, color, pages, slot });
+  const entry = ({ title, color, pages, slot, cards }: Book) => ({ title, color, pages, slot, cards });
   if (kind === "book") {
     const book = books.find(b => b.id === id);
     return book ? [{ title: "Shared books", slotCount: SLOTS_PER_CASE, books: [{ ...entry(book), slot: 0 }] }] : [];

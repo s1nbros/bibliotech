@@ -361,7 +361,7 @@ async function shrinkImage(file: Blob, max = 2200): Promise<Blob> {
   }
 }
 
-type Sheet = { blob: Blob; label: string; notes?: string; aspect: number };
+type Sheet = { blob: Blob; label: string; notes?: string; aspect: number; text?: string };
 
 /**
  * Landscape sheets (slides, landscape PDF pages) are laid out like a printed
@@ -369,25 +369,34 @@ type Sheet = { blob: Blob; label: string; notes?: string; aspect: number };
  * a page of its own with the notes underneath; very long notes follow on
  * pages of their own.
  */
+/** Words read from an uploaded page, kept (trimmed) so search can find them. */
+function withText(text?: string): { text?: string } {
+  const t = text?.replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+  return t ? { text: t.slice(0, 20000) } : {};
+}
+
 async function handoutPages(sheets: Sheet[]): Promise<Page[]> {
   const pages: Page[] = [];
   let pair: HandoutItem[] = [];
+  let pairText: string[] = [];
   const flushPair = () => {
-    if (pair.length) pages.push({ id: uid(), kind: "handout", items: pair });
+    if (pair.length) pages.push({ id: uid(), kind: "handout", items: pair, ...withText(pairText.join("\n")) });
     pair = [];
+    pairText = [];
   };
   for (const sh of sheets) {
     const notes = sh.notes?.trim();
     const item: HandoutItem = { blob: sh.blob, label: sh.label, aspect: sh.aspect };
     if (notes) {
       flushPair();
-      if (notes.length <= 650) pages.push({ id: uid(), kind: "handout", items: [{ ...item, notes }] });
+      if (notes.length <= 650) pages.push({ id: uid(), kind: "handout", items: [{ ...item, notes }], ...withText(sh.text) });
       else {
-        pages.push({ id: uid(), kind: "handout", items: [item] });
+        pages.push({ id: uid(), kind: "handout", items: [item], ...withText(sh.text) });
         pages.push(...(await textPages(`<h3>Notes · ${escapeHtml(sh.label)}</h3>${textToHtml(notes)}`)));
       }
     } else {
       pair.push(item);
+      if (sh.text) pairText.push(sh.text);
       if (pair.length === 2) flushPair();
     }
   }
@@ -423,10 +432,18 @@ async function importPdf(file: File, progress: Progress): Promise<Page[]> {
     ctx.fillRect(0, 0, c.width, c.height);
     await page.render({ canvasContext: ctx, viewport, canvas: c }).promise;
     const blob = await canvasToBlob(c);
-    if (landscape) run.push({ blob, label: `Page ${i}`, aspect: c.width / c.height });
+    // the page's own words, so search can find what is printed on it
+    let text = "";
+    try {
+      const content = await page.getTextContent();
+      text = content.items.map((it) => ("str" in it ? it.str + (it.hasEOL ? "\n" : " ") : "")).join("");
+    } catch {
+      /* scanned pages have no text layer */
+    }
+    if (landscape) run.push({ blob, label: `Page ${i}`, aspect: c.width / c.height, text });
     else {
       await flushRun();
-      pages.push({ id: uid(), kind: "image", blob });
+      pages.push({ id: uid(), kind: "image", blob, ...withText(text) });
     }
     page.cleanup();
   }
@@ -448,6 +465,7 @@ async function importPptx(file: File, progress: Progress): Promise<Page[]> {
       label: sl.title ? `Slide ${sl.number} · ${sl.title}` : `Slide ${sl.number}`,
       notes: sl.notes,
       aspect: 16 / 9,
+      text: sl.text,
     })),
   );
 }
