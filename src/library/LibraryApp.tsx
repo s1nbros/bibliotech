@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import "./library.css";
 import "../account/account.css";
 import type { Book, Mode, Shelf, ShelfView } from "./types";
@@ -7,7 +7,6 @@ import { FREE, limitsFor } from "./limits";
 import { colorForSlot, MAX_BOOKS_PER_SHELF, SLOTS_PER_CASE } from "./topics";
 import { addCopy, insertBook, insertShelf, deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
-import Reader from "./Reader";
 import { useStudyRadio } from "./StudyRadio";
 import { Icon } from "../ui/Icon";
 import Welcome from "../account/Welcome";
@@ -20,6 +19,10 @@ import type { ScanOutcome } from "./scene/LibraryScene";
 import { today } from "../account/gifts";
 
 const ASSETS = "/assets/library";
+
+// the book reader (editor, pen, importers) is loaded once the room is up, not on the first visit
+const loadReader = () => import("./Reader");
+const Reader = lazy(loadReader);
 
 type Modal =
   | { kind: "name-book"; shelfId: string; slot: number }
@@ -222,6 +225,13 @@ export default function LibraryApp() {
     const t = window.setTimeout(() => setToast(null), 5000);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  // fetch the book reader quietly once the room is ready, so the first book opens at once
+  useEffect(() => {
+    if (!ready) return;
+    const t = window.setTimeout(() => void loadReader(), 1500);
+    return () => window.clearTimeout(t);
+  }, [ready]);
 
   // the reader on the desk glows until today's check-in
   useEffect(() => {
@@ -672,6 +682,7 @@ export default function LibraryApp() {
       )}
 
       {readerOpen && readingBook && currentShelf && (
+        <Suspense fallback={null}>
         <Reader
           key={readingBook.id}
           radio={radio}
@@ -685,6 +696,7 @@ export default function LibraryApp() {
           onRename={() => setModal({ kind: "rename-book", bookId: readingBook.id })}
           onDelete={() => setModal({ kind: "delete-book", bookId: readingBook.id })}
         />
+        </Suspense>
       )}
 
       {showIntro && !failed && (
@@ -701,7 +713,7 @@ export default function LibraryApp() {
       {!showIntro && !ready && !failed && (
         <div className="bt-intro">
           <div className="bt-intro-card">
-            <img className="bt-intro-logo" src={`${ASSETS}/logo.png`} alt="" />
+            <img className="bt-intro-logo" src={`${ASSETS}/logo.webp`} alt="" />
             <h1>StudyManor</h1>
             <div className="bt-loading">
               <div className="bt-loading-bar">

@@ -553,7 +553,7 @@
 
 /* ---------------------------------------------------------------- reader */
 .bt-reader {
-  --paper-tex: url("/assets/library/paper.jpg");
+  --paper-tex: url("/assets/library/paper.webp");
   position: absolute;
   inset: 0;
   z-index: 20;

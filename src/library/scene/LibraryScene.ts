@@ -11,6 +11,7 @@ import { areaAt, carpet, deskChair, readingArea, type Area } from "./readingArea
 import { makeHearth } from "./hearth";
 import { drapes } from "./drapes";
 import { makeStatue } from "./statues";
+import { daylightAt, localHours, NIGHT_LIGHT, type Daylight } from "./daylight";
 import {
   backdropTexture,
   coverTexture,
@@ -398,6 +399,8 @@ export class LibraryScene {
   private shadowOnly: THREE.Material | null = null;
   private giltMat: THREE.Material | null = null;
   private winterView: THREE.Texture | null = null;
+  private daylight: Daylight | null = null;
+  private daylightMinute = -1;
   private gifts: RoomGifts = { cat: false, candles: false, gold: false, night: false };
   private fills: { ambient: THREE.AmbientLight; hemi: THREE.HemisphereLight; fill: THREE.DirectionalLight } | null = null;
 
@@ -485,7 +488,7 @@ export class LibraryScene {
   /* ---------------------------------------------------------------- */
 
   async init(onProgress?: (p: number) => void) {
-    const files = ["wood.jpg", "leather.jpg", "winter.jpg"];
+    const files = ["wood.webp", "leather.webp", "winter.webp"];
     let loaded = 0;
     const [wood, leather, winter] = await Promise.all(
       files.map((f) =>
@@ -1500,43 +1503,56 @@ export class LibraryScene {
         else this.fillBooks(rec, rec.view);
       }
     }
-    const night = next.night;
+    this.applyDaylight();
+    this.shadowsDirty = true;
+  }
+
+  /**
+   * Lights the room for the time of day on the reader's clock (or for night
+   * all day, with the "Winter night" gift on). Runs again every minute.
+   */
+  private applyDaylight() {
+    const d = this.gifts.night ? NIGHT_LIGHT : daylightAt(localHours());
+    this.daylight = d;
+    this.daylightMinute = Math.floor(Date.now() / 60000);
     if (this.fills) {
-      this.fills.ambient.intensity = night ? 0.28 : 0.55;
-      this.fills.hemi.intensity = night ? 0.5 : 0.92;
-      this.fills.hemi.color.set(night ? "#b9c6ff" : "#fff1da");
-      this.fills.fill.intensity = night ? 0.15 : 0.55;
+      this.fills.ambient.intensity = d.ambientI;
+      this.fills.hemi.intensity = d.hemiI;
+      this.fills.hemi.color.copy(d.hemi);
+      this.fills.fill.intensity = d.fillI;
     }
     if (this.key) {
-      this.key.color.set(night ? "#9fb6ff" : "#ffbf73");
-      this.key.intensity = night ? 0.35 : 2.2;
+      this.key.color.copy(d.key);
+      this.key.intensity = d.keyI;
     }
     for (const [key, obj] of this.pieces) {
       const l = obj as THREE.PointLight;
       if (!l.isPointLight || l.userData.day === undefined) continue;
-      l.userData.base = (l.userData.day as number) * (night ? 1.45 : 1);
+      l.userData.base = (l.userData.day as number) * d.lamps;
       const p = this.placed.get(key);
       if (p) this.put(l, p);
     }
-    this.renderer.toneMappingExposure = night ? 1.05 : 0.95;
+    if (this.beamMat) (this.beamMat.uniforms.uColor.value as THREE.Color).copy(d.beamColor);
+    this.renderer.toneMappingExposure = d.exposure;
+    for (const obj of this.pieces.values()) this.tintWindows(obj);
     this.shadowsDirty = true;
+  }
+
+  private tintWindows(obj: THREE.Object3D) {
+    const d = this.daylight;
+    if (!d) return;
+    obj.traverse((o) => {
+      if (o.userData.sky) ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.copy(d.sky);
+      if (o.userData.glass) ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).color.copy(d.glass);
+    });
   }
 
   private dressGifts(obj: THREE.Object3D) {
     obj.traverse((o) => {
       const gift = o.userData.gift as keyof RoomGifts | undefined;
       if (gift) o.visible = this.gifts[gift];
-      if (o.userData.sky) {
-        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial;
-        if (this.gifts.night) m.color.setRGB(0.16, 0.2, 0.42);
-        else m.color.setRGB(1.25, 1.1, 0.9);
-      }
-      if (o.userData.glass) {
-        const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial;
-        if (this.gifts.night) m.color.setRGB(0.42, 0.46, 0.7);
-        else m.color.setRGB(1.15, 1.0, 0.8);
-      }
     });
+    this.tintWindows(obj);
   }
 
   /** The candlelight gift uses one holder on small tables and three on long rails. */
@@ -3149,7 +3165,7 @@ export class LibraryScene {
     if (this.dust) this.dust.position.y = 0.6 + Math.sin(t * 0.2) * 0.05;
     if (this.beamMat) {
       const u = this.beamMat.uniforms.uStrength;
-      const want = this.gifts.night ? 0 : this.mode === "hall" || this.growing ? 0.05 : 0.018;
+      const want = (this.daylight?.beam ?? 1) * (this.mode === "hall" || this.growing ? 0.05 : 0.018);
       u.value += (want - u.value) * Math.min(1, dt * 3);
     }
     if (this.hearth?.root.parent && this.hearth.root.visible) {
@@ -3165,6 +3181,9 @@ export class LibraryScene {
       }
       if (this.treeLights.instanceColor) this.treeLights.instanceColor.needsUpdate = true;
     }
+
+    // follow the clock: a fresh light once a minute
+    if (Math.floor(Date.now() / 60000) !== this.daylightMinute) this.applyDaylight();
 
     if (this.shadowsDirty) {
       this.renderer.shadowMap.needsUpdate = true;

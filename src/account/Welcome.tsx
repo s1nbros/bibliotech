@@ -1,3 +1,4 @@
+import InstallButton from "../app/InstallButton";
 import type { Reader } from "./service";
 import { liveStreak } from "./service";
 import { CardFace } from "./LibraryCard";
@@ -59,7 +60,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
     <div className="ac-welcome">
       <nav className="ac-nav">
         <a className="ac-nav-brand" href="#top">
-          <img src="/assets/library/logo.png" alt="" />
+          <img src="/assets/library/logo.webp" alt="" />
           <span>StudyManor</span>
         </a>
         <div className="ac-nav-links">
@@ -121,10 +122,11 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
               ? `Card ${reader.cardNo} · ${liveStreak(reader)}-day streak`
               : "Free includes 4 shelves, 3 books per shelf and 15 pages per book. No account needed to try it."}
           </p>
+          <InstallButton className="bt-install-link" label="Install the app" />
         </div>
         <div className="ac-hero-art">
           <div className="ac-hero-frame">
-            <img src="/assets/library/hero.jpg" alt="The StudyManor reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
+            <img src="/assets/library/hero.webp" alt="The StudyManor reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
           </div>
           <div className="ac-float ac-float-a">
             <Icon name="flame" size={22} /> 12-day streak

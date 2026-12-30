@@ -4,6 +4,7 @@ import { PlanCard, type Plan } from "./Plan";
 import Sharing, { type Room } from "./Sharing";
 import { CardFace } from "./LibraryCard";
 import { Icon } from "../ui/Icon";
+import InstallButton from "../app/InstallButton";
 import { GIFTS, addDays, levelFor, today, type GiftId } from "./gifts";
 
 export type HubTab = "card" | "gifts" | "friends";
@@ -91,6 +92,7 @@ export default function Hub(props: Props) {
           {tab === "gifts" && <GiftsTab {...props} />}
           {tab === "friends" && <FriendsTab key={reader.id} {...props} />}
         </div>
+        <InstallButton className="ac-btn ac-btn-soft ac-btn-sm bt-install-row" label="Install StudyManor as an app" />
         <footer className="ac-drawer-foot">
           {reader.guest ? (
             accountsEnabled ? (
