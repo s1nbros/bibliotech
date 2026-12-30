@@ -8,7 +8,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
 import { areaAt, carpet, deskChair, readingArea, type Area } from "./readingAreas";
-import { makeHearth } from "./hearth";
+import { HEARTH_PICTURE, makeHearth } from "./hearth";
+import { easelWithPainting, framedPainting } from "./paintings";
 import { drapes } from "./drapes";
 import { makeStatue } from "./statues";
 import { daylightAt, localHours, NIGHT_LIGHT, type Daylight } from "./daylight";
@@ -218,6 +219,8 @@ function computeLayout(n: number): Layout {
   places.set("desk", place(0, front + 0.2));
   places.set("tree", place(-3.0, front - 0.1));
   places.set("globe", place(3.3, front + 0.6));
+  // Vermeer's Astronomer on an easel, by the globe
+  places.set("easel", place(3.1, front - 1.9, -0.45));
   places.set("plant", place(-(HW - GAL_D - 0.6), ZB + 0.8));
   places.set("plant2", place(HW - GAL_D - 0.6, ZB + 0.8));
 
@@ -759,7 +762,13 @@ export class LibraryScene {
     let obj: THREE.Object3D | null = null;
     if (kind === "back") obj = this.makeBackWall();
     else if (kind === "hearth") {
-      this.hearth ??= makeHearth(this.woodMaterial("#f5bf8d", [1, 1], 0.43));
+      if (!this.hearth) {
+        this.hearth = makeHearth(this.woodMaterial("#f5bf8d", [1, 1], 0.43));
+        // Bruegel's Hunters in the Snow over the fire
+        const pic = framedPainting(this.assetBase, "hunters", 2.4, 1.8);
+        pic.position.set(0, HEARTH_PICTURE.y, HEARTH_PICTURE.z);
+        this.hearth.root.add(pic);
+      }
       obj = this.hearth.root;
     } else if (kind === "win") {
       // Reuse the window and its particle system when the same wing grows back.
@@ -785,6 +794,7 @@ export class LibraryScene {
     } else if (kind === "desk") obj = this.makeDesk();
     else if (kind === "tree") obj = this.makeTree();
     else if (kind === "globe") obj = this.makeGlobe();
+    else if (kind === "easel") obj = easelWithPainting(this.assetBase, "astronomer", this.woodMaterial("#8a5530", [1, 1], 0.5));
     else if (kind === "plant" || kind === "plant2") obj = this.makePlant();
     if (obj) {
       enableShadows(obj);
@@ -1094,13 +1104,19 @@ export class LibraryScene {
 
     this.addWindow(g);
 
-    // tall bookcases either side of the window, up to the frieze
+    // bookcases either side of the window, with a painting above each:
+    // Spitzweg's Bookworm on the left, Friedrich's Wanderer on the right
     const side = HW - GAL_D - w / 2 - 0.55;
+    const caseH = 4.5;
     for (const s of [-1, 1]) {
       const cx = s * (w / 2 + 0.35 + side / 2);
       const holder = new THREE.Group();
       holder.position.x = cx;
-      this.caseFrame(holder, side, WALL_H - 1.3, 0.5, 0, 0.27, 10, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
+      this.caseFrame(holder, side, caseH, 0.5, 0, 0.27, 5, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
+      const pw = Math.min(1.56, side - 0.4);
+      const pic = framedPainting(this.assetBase, s < 0 ? "bookworm" : "wanderer", pw, (pw * 4) / 3);
+      pic.position.set(0, caseH + 0.55 + (pw * 4) / 6 + 0.2, 0.02);
+      holder.add(pic);
       g.add(holder);
     }
 
