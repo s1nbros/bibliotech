@@ -18,6 +18,9 @@ import AuthDialog from "../account/AuthDialog";
 import Hub, { type HubTab } from "../account/Hub";
 import { useReader } from "../account/useReader";
 import { StudyingChip, useTogether } from "../account/Together";
+import { AutoCheckIn } from "../account/AutoCheckIn";
+import PaintingViewer from "./PaintingViewer";
+import type { ArtName } from "./scene/paintings";
 import { liveStreak, type ScanResult } from "../account/service";
 import { beep } from "../account/Hub";
 import type { ScanOutcome } from "./scene/LibraryScene";
@@ -109,6 +112,7 @@ export default function LibraryApp() {
   const [hub, setHub] = useState<HubTab | null>(null);
   const [night, setNight] = useState(() => stored("bt-night") === "1");
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [painting, setPainting] = useState<ArtName | null>(null);
   const [toast, setToast] = useState<{ title: string; sub?: string; bad?: boolean } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [importing, setImporting] = useState<{ files?: File[]; shelfId?: string } | null>(null);
@@ -285,6 +289,9 @@ export default function LibraryApp() {
             },
             onHover: setHover,
             onHearthClick: sitByFire,
+            onPaintingClick: (name) => {
+              if (state.current.mode.name === "hall" && !state.current.moving) setPainting(name);
+            },
             onReaderClick: () => {
               if (state.current.mode.name === "hall") void scanInRoomRef.current();
             },
@@ -854,6 +861,13 @@ export default function LibraryApp() {
         </Suspense>
       )}
 
+      {painting && <PaintingViewer name={painting} assets={ASSETS} onClose={() => setPainting(null)} />}
+      <AutoCheckIn
+        reader={reader}
+        active={ready && !showIntro && !readerOpen && !moving}
+        scan={scan}
+        onOpenCard={() => setHub("card")}
+      />
       {searchOpen && !showIntro && <Search shelves={shelves} books={books} onPick={(h) => void pickHit(h)} onClose={() => setSearchOpen(false)} />}
 
       {importing && (

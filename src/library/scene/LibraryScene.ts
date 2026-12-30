@@ -8,7 +8,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
 import { areaAt, carpet, deskChair, readingArea, type Area } from "./readingAreas";
-import { makeHearth } from "./hearth";
+import { HEARTH_PICTURE, makeHearth } from "./hearth";
+import { ARTWORKS, framedPainting, type ArtName } from "./paintings";
 import { drapes } from "./drapes";
 import { makeStatue } from "./statues";
 import { daylightAt, localHours, NIGHT_LIGHT, type Daylight } from "./daylight";
@@ -249,6 +250,7 @@ export type SceneCallbacks = {
   /** The card reader on the reading desk was clicked. */
   onReaderClick: () => void;
   onHearthClick: () => void;
+  onPaintingClick: (name: ArtName) => void;
 };
 
 /** What the reader's library card shows when it is swiped in the room. */
@@ -407,6 +409,7 @@ export class LibraryScene {
   private focusLight!: THREE.PointLight;
   private fireLight = new THREE.PointLight("#ff903b", 0, 6, 1.65);
   private hearth: ReturnType<typeof makeHearth> | null = null;
+  private paintingHits: THREE.Mesh[] = [];
   private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   private snowfalls: Snowfall[] = [];
   private windowBays = new Map<number, THREE.Group>();
@@ -759,7 +762,14 @@ export class LibraryScene {
     let obj: THREE.Object3D | null = null;
     if (kind === "back") obj = this.makeBackWall();
     else if (kind === "hearth") {
-      this.hearth ??= makeHearth(this.woodMaterial("#f5bf8d", [1, 1], 0.43));
+      if (!this.hearth) {
+        this.hearth = makeHearth(this.woodMaterial("#f5bf8d", [1, 1], 0.43));
+        // Bruegel's Hunters in the Snow over the fire
+        const pic = framedPainting(this.assetBase, "hunters", 2.4, 1.8);
+        pic.position.set(0, HEARTH_PICTURE.y, HEARTH_PICTURE.z);
+        this.hearth.root.add(pic);
+        this.paintingHits.push(pic.userData.hit as THREE.Mesh);
+      }
       obj = this.hearth.root;
     } else if (kind === "win") {
       // Reuse the window and its particle system when the same wing grows back.
@@ -2936,8 +2946,10 @@ export class LibraryScene {
         false,
       );
       const first = hits[0];
-      if (this.mode === "hall" && this.hearth?.root.parent) {
-        const fire = this.raycaster.intersectObject(this.hearth.root, true)[0];
+      if (this.mode === "hall" && this.hearth?.root.parent && this.hearth.root.visible) {
+        const art = this.raycaster.intersectObjects(this.paintingHits, false)[0];
+        if (art && (!first || art.distance < first.distance)) return { painting: art.object.userData.painting as ArtName };
+        const fire = this.raycaster.intersectObject(this.hearth.fire, false)[0];
         if (fire && (!first || fire.distance < first.distance)) return { hearth: true as const };
       }
       if (first) {
@@ -2978,7 +2990,12 @@ export class LibraryScene {
     }
     const hit = this.pick(e.clientX, e.clientY);
     this.readerHovered = Boolean(hit && "device" in hit);
-    if (hit && "hearth" in hit) {
+    if (hit && "painting" in hit && hit.painting) {
+      this.setHoveredCase(null);
+      const art = ARTWORKS[hit.painting];
+      this.cb.onHover({ label: `${art.title} · ${art.painter} · click to look closer`, x: e.clientX, y: e.clientY });
+      this.renderer.domElement.style.cursor = "zoom-in";
+    } else if (hit && "hearth" in hit) {
       this.setHoveredCase(null);
       this.cb.onHover({ label: "Sit by the fire", x: e.clientX, y: e.clientY });
       this.renderer.domElement.style.cursor = "pointer";
@@ -3031,7 +3048,10 @@ export class LibraryScene {
     }
     if (this.mode !== "hall" && this.mode !== "shelf") return;
     const hit = this.pick(e.clientX, e.clientY);
-    if (hit && "hearth" in hit) {
+    if (hit && "painting" in hit && hit.painting) {
+      this.cb.onHover(null);
+      this.cb.onPaintingClick(hit.painting);
+    } else if (hit && "hearth" in hit) {
       this.cb.onHearthClick();
     } else if (hit && "device" in hit) {
       this.readerHovered = false;

@@ -77,6 +77,9 @@ function clockFace() {
   return map;
 }
 
+/** Where the painting over the fire hangs, on the face of the chimney breast. */
+export const HEARTH_PICTURE = { y: 6.6, z: 0.51, maxW: 2.78 };
+
 export function makeHearth(oak: THREE.Material) {
   const root = new THREE.Group();
   const stone = new THREE.MeshStandardMaterial({ color: "#bfa27e", roughness: 0.94 });
@@ -128,7 +131,6 @@ export function makeHearth(oak: THREE.Material) {
   for (const s of [-1, 1]) {
     box(oak, 0.22, 6, 0.26, 1.53 * s, 5.49, 0.57);
     box(brass, 0.035, 5.8, 0.04, 1.53 * s, 5.48, 0.71);
-    box(brass, 0.032, 3.35, 0.04, 1.24 * s, 6.61, 0.52);
   }
   for (const y of [4.94, 8.28]) box(brass, 2.51, 0.032, 0.04, 0, y, 0.52);
   const cy = 3.54;
@@ -143,13 +145,7 @@ export function makeHearth(oak: THREE.Material) {
     return hand;
   });
   add(brass, new THREE.SphereGeometry(0.055, 12, 8), 0, cy, 0.76);
-  // A gilded compass star above the clock.
-  for (let i = 0; i < 16; i++) {
-    const length = i % 2 ? 0.48 : i % 4 ? 0.78 : 1.12;
-    const ray = new THREE.ConeGeometry(0.105, length, 4).translate(0, length / 2, 0).rotateZ(i * Math.PI / 8);
-    add(brass, ray, 0, 6.62, 0.6);
-  }
-  add(brass, new THREE.TorusGeometry(0.62, 0.024, 6, 48), 0, 6.62, 0.63);
+  // Above the clock the breast is left plain for a painting (HEARTH_PICTURE).
   const needles = new THREE.MeshStandardMaterial({ color: "#245537", roughness: 0.93 });
   const berry = new THREE.MeshStandardMaterial({ color: "#bd2532", roughness: 0.32 });
   for (let i = 0; i <= 56; i++) {
@@ -210,6 +206,11 @@ export function makeHearth(oak: THREE.Material) {
   pool.rotation.x = -Math.PI / 2;
   pool.position.set(0, 0.024, 1.95);
   root.add(pool);
+  // Only the fire itself is a way to sit down: an invisible box over the opening.
+  const fire = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.95, 0.7), new THREE.MeshBasicMaterial({ visible: false }));
+  fire.position.set(0, 1.2, 0.75);
+  root.add(fire);
+
   const seating = readingArea("hearth", oak);
   seating.root.position.z = 3.5;
   root.add(seating.root);
@@ -232,5 +233,5 @@ export function makeHearth(oak: THREE.Material) {
     }
     return 0.88 + 0.068 * Math.sin(t * 9.1) + 0.044 * Math.sin(t * 16.7 + 1.3) + 0.027 * Math.sin(t * 31.3);
   }
-  return { root, animate };
+  return { root, animate, fire };
 }
