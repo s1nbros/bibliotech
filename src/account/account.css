@@ -2682,3 +2682,103 @@
 .ac-plan small { display: block; margin-top: 8px; text-align: center; }
 .ac-plan .ac-error { margin-bottom: 0; }
 .bt-root .bt-limit { cursor: auto; gap: 10px; border-left-color: var(--gold); }
+
+/* ================================================================== */
+/* Study together                                                      */
+/* ================================================================== */
+.ac-window {
+  flex: none;
+  overflow: visible;
+  vertical-align: -2px;
+}
+.ac-window-glass {
+  fill: rgba(255, 244, 222, 0.08);
+}
+.ac-window-frame {
+  fill: none;
+  stroke: rgba(247, 239, 224, 0.55);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.ac-window.is-lit .ac-window-glass {
+  fill: #f2c46b;
+  filter: drop-shadow(0 0 3px rgba(242, 180, 80, 0.85));
+  animation: ac-window-glow 3.2s ease-in-out infinite;
+}
+.ac-window.is-lit .ac-window-frame {
+  stroke: #5a3b1e;
+}
+@keyframes ac-window-glow {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ac-window.is-lit .ac-window-glass { animation: none; }
+}
+
+.ac-chip.ac-studying {
+  gap: 8px;
+  border-color: rgba(242, 196, 107, 0.4);
+}
+.ac-studying-n {
+  display: none;
+}
+.ac-chip.ac-studying.is-compact {
+  height: 32px;
+  padding: 0 10px;
+  gap: 6px;
+}
+.ac-chip.ac-studying.is-compact .ac-studying-n,
+.bt-reader-meta .ac-studying-n {
+  display: inline;
+}
+@media (max-width: 720px) {
+  .ac-studying-long { display: none; }
+  .ac-studying-n { display: inline; }
+}
+
+.ac-together {
+  margin-bottom: 6px;
+}
+.ac-person-studying .ac-avatar {
+  box-shadow: 0 0 0 2px rgba(242, 196, 107, 0.75), 0 0 12px rgba(242, 180, 80, 0.45);
+}
+.ac-person-studying strong {
+  display: flex !important;
+  align-items: center;
+  gap: 7px;
+}
+.ac-board-window {
+  display: inline-flex;
+  margin-left: 6px;
+}
+.ac-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 244, 222, 0.05);
+}
+.ac-switch-row > span {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.ac-switch-row b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.ac-switch-row small {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+.ac-switch-row .ac-toggle {
+  flex: none;
+}
+.bt-topbar .ac-studying {
+  margin-right: 6px;
+}

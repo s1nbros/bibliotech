@@ -17,6 +17,7 @@ import Welcome from "../account/Welcome";
 import AuthDialog from "../account/AuthDialog";
 import Hub, { type HubTab } from "../account/Hub";
 import { useReader } from "../account/useReader";
+import { StudyingChip, useTogether } from "../account/Together";
 import { liveStreak, type ScanResult } from "../account/service";
 import { beep } from "../account/Hub";
 import type { ScanOutcome } from "./scene/LibraryScene";
@@ -618,6 +619,8 @@ export default function LibraryApp() {
   // files can be dropped on the room in the hall or at a bookcase (an open book takes its own drops)
   const canDrop = () => ready && !showIntro && !readerOpen && !modal && !importing && (mode.name === "hall" || mode.name === "shelf");
   const radio = useStudyRadio(!showIntro);
+  // study together: friends see the bookcase being studied (hall: none)
+  const together = useTogether(showIntro ? null : reader, currentShelf?.title ?? "");
 
   return (
     <div
@@ -648,6 +651,7 @@ export default function LibraryApp() {
             <span className="ac-chip-label">Search</span>
           </button>
           {radio}
+          <StudyingChip friends={together.friends} onOpen={() => setHub("friends")} />
           <button className="ac-chip ac-me" onClick={() => setHub("card")} aria-label="Your profile: library card, gifts, friends and log out">
             <span className="ac-avatar">{reader.displayName.slice(0, 1).toUpperCase()}</span>
             <span className="ac-chip-label">{reader.guest ? "Guest" : reader.displayName.split(" ")[0]}</span>
@@ -834,6 +838,7 @@ export default function LibraryApp() {
         <Reader
           key={readingBook.id}
           radio={radio}
+          studying={<StudyingChip friends={together.friends} onOpen={() => setHub("friends")} compact />}
           limits={limits}
           verifyPro={plan.refresh}
           onPlan={() => void closeReader().then(() => setHub("card"))}
@@ -932,6 +937,7 @@ export default function LibraryApp() {
           onTab={setHub}
           onClose={() => setHub(null)}
           onScanInRoom={() => void scanInRoom()}
+          together={together}
           buy={buy}
           onAuth={(t) => {
             setHub(null);

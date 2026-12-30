@@ -42,6 +42,9 @@ export type Friend = {
   status: "friend" | "incoming" | "outgoing";
 };
 
+/** A friend who is studying right now. */
+export type Studying = { id: string; username: string; displayName: string; since: string; subject: string };
+
 export type ScanResult = { already: boolean; gained: number; streak: number };
 
 const URL_ = ((import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || SUPABASE_URL.trim()).replace(/\/+$/, "");
@@ -120,6 +123,15 @@ function friendly(e: unknown): Error {
   if (/rate limit/i.test(msg)) return new Error("Too many tries. Wait a minute and try again.");
   if (/failed to fetch|network/i.test(msg)) return new Error("Can't reach the library's server. Check your connection.");
   return new Error(msg.replace(/^.*?exception:\s*/i, ""));
+}
+
+/** The study-together functions aren't in the database yet (together.sql not run). */
+export class TogetherMissing extends Error {}
+function togetherError(e: { message?: string; code?: string }) {
+  if (e.code === "PGRST202" || e.code === "42883" || /could not find the function|does not exist/i.test(e.message ?? "")) {
+    return new TogetherMissing("Study together isn't set up on the server yet.");
+  }
+  return friendly(e);
 }
 
 /* ------------------------------------------------------------------ */
@@ -388,6 +400,29 @@ export const account = {
   async respondFriend(id: string, accept: boolean) {
     const { error } = await (await sb()).rpc("respond_friend", { p_other: id, p_accept: accept });
     if (error) throw friendly(error);
+  },
+
+  /* Study together (supabase/together.sql). These throw "missing" when that file hasn't been run yet. */
+  async studyPing(subject: string) {
+    const { error } = await (await sb()).rpc("study_ping", { p_subject: subject.slice(0, 60) });
+    if (error) throw togetherError(error);
+  },
+
+  async studyStop() {
+    const { error } = await (await sb()).rpc("study_stop");
+    if (error) throw togetherError(error);
+  },
+
+  async friendsStudying(): Promise<Studying[]> {
+    const { data, error } = await (await sb()).rpc("friends_studying");
+    if (error) throw togetherError(error);
+    return ((data ?? []) as Record<string, unknown>[]).map((f) => ({
+      id: f.id as string,
+      username: f.username as string,
+      displayName: (f.display_name as string) || (f.username as string),
+      since: f.since as string,
+      subject: (f.subject as string) ?? "",
+    }));
   },
 
   async removeFriend(id: string) {

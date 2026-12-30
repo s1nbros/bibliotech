@@ -24,6 +24,7 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 - **Search** (the magnifier, Ctrl+K or `/`): finds bookcases, books, flashcards and the words on written pages, slides and PDF pages, ignoring accents. Picking a page opens the book right there. PDFs and slides uploaded before search existed have no stored text; upload them again to make them searchable.
 - **Import a file**: turn a PDF, slides, a Word document, text or photos into a new book in one step, from the bookcase bar, the hall list, or by dropping files anywhere on the room. On a phone it can take a photo straight away. Photos go in as pictures.
 - **Flashcards**: every book can hold cards you write yourself (select words on a page before opening Cards and they become the answer). Practise them one by one: a card you know comes back after 1, 3, 7, 14, 30, then 60 days; one you forget comes back today. Cards due across the library show up as "Practise cards" in the hall. Cards travel with a book when you send a copy to a friend.
+- **Study together**: while a signed-in reader has StudyManor open and is using it, friends see a lit window by their name, the bookcase they're in and for how long ("Ana is studying" at the top of the room, and "Studying now" under Friends). It ends three minutes after they stop or close the tab. A switch under Friends turns it off. Needs [`supabase/together.sql`](supabase/together.sql).
 - **Install as an app**: "Install the app" on the welcome page or "Install Bibliotech as an app" in your profile puts it on the home screen or desktop with its own icon (on iPhone and iPad it shows the Share → Add to Home Screen steps).
 - **Fast loading**: a loading screen shows the instant the page arrives; the room's code and pictures start downloading straight away (pictures are WebP), the book reader loads only once the room is up, and a service worker (`public/sw.js`) keeps the app's files on the device so later visits open quickly, even offline.
 - Books and uploads are stored in the browser (IndexedDB). Only copies explicitly sent through Friends go to private Supabase Storage. Pending transfers remain there until saved, dismissed or withdrawn. Accounts keep the card, streak, XP, gifts and friends online.
@@ -67,6 +68,7 @@ Without any setup the site runs in guest mode: the library card, streak, XP and 
 1. Create a free project at [supabase.com](https://supabase.com).
 2. In the project, open **SQL Editor**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql) and run it. It creates the tables, row-level security and the functions the site calls (it is safe to run again).
    Run [`supabase/sharing.sql`](supabase/sharing.sql) once afterward to set up the private transfer bucket, access policies and inbox query.
+   Run [`supabase/together.sql`](supabase/together.sql) too for "Studying now": it lets friends see who is studying. Until it is run the site simply leaves that out.
 3. Copy two values:
    - **Project URL** (looks like `https://abcd1234.supabase.co`): press **Connect** at the top of the project page, or open **Project Settings → Data API**.
    - **Publishable key** (starts with `sb_publishable_`; older projects call it the **anon public** key): **Project Settings → API Keys**.
@@ -100,6 +102,7 @@ The publishable key is meant to be public. Signed-in readers can see each other'
 - `src/library/search.ts`, `Search.tsx`: library search
 - `src/library/cards.ts`, `Flashcards.tsx`: flashcards and practise
 - `src/library/ImportDialog.tsx`: making a book from files
+- `src/account/Together.tsx`, `supabase/together.sql`: study together (who is studying now)
 - `src/app/`: installing as an app and the service worker registration (`public/sw.js`, `public/manifest.webmanifest`, `public/icons/`)
 - `src/account/`: welcome page, log in / sign up (email or Google), library card, gift shop and friends (`service.ts` talks to Supabase or the guest card)
 - `supabase/schema.sql`: database tables, security rules and functions
