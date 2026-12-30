@@ -1,5 +1,5 @@
 /*
- * "Install Bibliotech" as an app on the home screen or desktop.
+ * "Install StudyManor" as an app on the home screen or desktop.
  *
  * Chrome, Edge and Android hand us an install prompt we can show from a button;
  * iPhone and iPad Safari have none, so there we explain the Share → "Add to Home

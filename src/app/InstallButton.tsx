@@ -16,7 +16,7 @@ export default function InstallButton({ className = "ac-btn ac-btn-ghost ac-btn-
         type="button"
         className={className}
         onClick={() => (kind === "prompt" ? void promptInstall() : setHelp(true))}
-        title="Put Bibliotech on your home screen, so it opens like an app"
+        title="Put StudyManor on your home screen, so it opens like an app"
       >
         <svg className="bt-install-ico" viewBox="0 0 20 20" width="16" height="16" aria-hidden>
           <path d="M10 3v9m0 0-3.5-3.5M10 12l3.5-3.5M4 14.5v1A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5v-1" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -33,7 +33,7 @@ export default function InstallButton({ className = "ac-btn ac-btn-ghost ac-btn-
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.key === "Escape" && setHelp(false)}
           >
-            <h2 id="bt-install-title">Add Bibliotech to your home screen</h2>
+            <h2 id="bt-install-title">Add StudyManor to your home screen</h2>
             <ol className="bt-install-steps">
               <li>
                 Tap the <b>Share</b> button
@@ -46,7 +46,7 @@ export default function InstallButton({ className = "ac-btn ac-btn-ghost ac-btn-
                 Scroll down and choose <b>Add to Home Screen</b>.
               </li>
               <li>
-                Tap <b>Add</b>. Bibliotech now opens from its own icon, full screen.
+                Tap <b>Add</b>. StudyManor now opens from its own icon, full screen.
               </li>
             </ol>
             <button className="ac-auth-primary" onClick={() => setHelp(false)} autoFocus>

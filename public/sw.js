@@ -1,15 +1,15 @@
 /*
- * Bibliotech's service worker. It keeps a copy of the app's code, pictures and
+ * StudyManor's service worker. It keeps a copy of the app's code, pictures and
  * fonts on the device, so the room opens much faster after the first visit and
  * the app can still start without a connection. Your books themselves are kept
  * by the app (in the browser and your account), not here.
  *
  * - The page itself: fetched fresh when online, the saved copy when offline.
- * - Built code (/assets/*.js, *.css, names change with every release): saved once, then served from the device.
+ * - Built code (/static/*.js, *.css, names change with every release): saved once, then served from the device.
  * - The room's pictures, model and icons: served from the device, refreshed in the background.
  * - Accounts and anything that is not a plain GET are never touched.
  */
-const VERSION = "v1";
+const VERSION = "v2";
 const CODE = `bt-code-${VERSION}`;
 const MEDIA = `bt-media-${VERSION}`;
 const PAGES = `bt-pages-${VERSION}`;
@@ -46,7 +46,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin === self.location.origin) {
     if (url.pathname.startsWith("/assets/library/") || url.pathname.startsWith("/icons/")) {
       event.respondWith(staleWhileRevalidate(req, MEDIA));
-    } else if (url.pathname.startsWith("/assets/")) {
+    } else if (url.pathname.startsWith("/static/")) {
       event.respondWith(cacheFirst(req, CODE));
     }
     return;

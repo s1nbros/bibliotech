@@ -15,8 +15,6 @@ export const GIFTS: Gift[] = [
   { id: "candles", name: "Candlelight", blurb: "Tall candles flicker on every reading table.", cost: 200, icon: "candle" },
   { id: "gold", name: "Gilded spines", blurb: "Your book titles are stamped in gold leaf.", cost: 300, icon: "gilded" },
   { id: "night", name: "Winter night", blurb: "The room follows your clock from dawn to night. This keeps it a starry evening all day.", cost: 400, icon: "moon" },
-  { id: "cases", name: "Four more bookcases", blurb: "The room can grow to 20 bookcases instead of 16.", cost: 500, icon: "bookcase" },
-  { id: "night", name: "Winter night", blurb: "Switch the room to a starry evening, lamps aglow.", cost: 400, icon: "moon" },
   { id: "cases", name: "Four more bookcases", blurb: "With Pro, grow from 16 to 20 bookcases. Requires an active Pro plan.", cost: 500, icon: "bookcase" },
 ];
 

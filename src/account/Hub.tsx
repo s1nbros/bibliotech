@@ -92,7 +92,7 @@ export default function Hub(props: Props) {
           {tab === "gifts" && <GiftsTab {...props} />}
           {tab === "friends" && <FriendsTab key={reader.id} {...props} />}
         </div>
-        <InstallButton className="ac-btn ac-btn-soft ac-btn-sm bt-install-row" label="Install Bibliotech as an app" />
+        <InstallButton className="ac-btn ac-btn-soft ac-btn-sm bt-install-row" label="Install StudyManor as an app" />
         <footer className="ac-drawer-foot">
           {reader.guest ? (
             accountsEnabled ? (

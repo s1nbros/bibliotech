@@ -23,7 +23,6 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 - **Day and night**: the window and the room's light follow your own clock: a pink winter dawn, bright afternoon sun, an orange sunset, a violet dusk and a lamplit night (the "Winter night" gift keeps it night all day). Add `?time=17.5` to the address to preview another hour.
 - **Install as an app**: "Install the app" on the welcome page or "Install Bibliotech as an app" in your profile puts it on the home screen or desktop with its own icon (on iPhone and iPad it shows the Share → Add to Home Screen steps).
 - **Fast loading**: a loading screen shows the instant the page arrives; the room's code and pictures start downloading straight away (pictures are WebP), the book reader loads only once the room is up, and a service worker (`public/sw.js`) keeps the app's files on the device so later visits open quickly, even offline.
-- Books and uploads are stored privately in the browser (IndexedDB). Accounts keep the card, streak, XP, gifts and friends online.
 - Books and uploads are stored in the browser (IndexedDB). Only copies explicitly sent through Friends go to private Supabase Storage. Pending transfers remain there until saved, dismissed or withdrawn. Accounts keep the card, streak, XP, gifts and friends online.
 
 ## Run locally

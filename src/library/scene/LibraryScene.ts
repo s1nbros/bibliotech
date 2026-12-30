@@ -1520,10 +1520,6 @@ export class LibraryScene {
       this.fills.hemi.intensity = d.hemiI;
       this.fills.hemi.color.copy(d.hemi);
       this.fills.fill.intensity = d.fillI;
-      this.fills.ambient.intensity = night ? 0.28 : 0.55;
-      this.fills.hemi.intensity = night ? 0.5 : 0.92;
-      this.fills.hemi.color.set(night ? "#b9c6ff" : "#fff1da");
-      this.fills.fill.intensity = night ? 0.15 : 0.55;
     }
     if (this.key) {
       this.key.color.copy(d.key);

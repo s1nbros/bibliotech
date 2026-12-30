@@ -1,5 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { handleBilling } from "./api/billing";
 import { handleWebhook } from "./api/stripe-webhook";
@@ -24,9 +23,6 @@ function preloadRoom(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), preloadRoom()],
-});
 export default defineConfig(({ mode }) => ({
   plugins: [react(), {
     name: "studymanor-local-billing",
@@ -35,5 +31,7 @@ export default defineConfig(({ mode }) => ({
       server.middlewares.use("/api/stripe-webhook", (req, res) => void handleWebhook(req, res, env));
       server.middlewares.use("/api/billing", (req, res) => void handleBilling(req, res, env));
     },
-  }],
+  }, preloadRoom()],
+  // built code goes in /static, apart from the room's pictures in /assets
+  build: { assetsDir: "static" },
 }));

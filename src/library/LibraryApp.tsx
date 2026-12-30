@@ -7,7 +7,6 @@ import { FREE, limitsFor } from "./limits";
 import { colorForSlot, MAX_BOOKS_PER_SHELF, SLOTS_PER_CASE } from "./topics";
 import { addCopy, insertBook, insertShelf, deleteBook, deleteShelf, loadBooks, loadShelves, saveBook, saveShelf, uid } from "./db";
 import type { LibraryScene } from "./scene/LibraryScene";
-import Reader from "./Reader";
 import { useStudyRadio } from "./StudyRadio";
 import { Icon } from "../ui/Icon";
 import Welcome from "../account/Welcome";
@@ -715,8 +714,6 @@ export default function LibraryApp() {
         <div className="bt-intro">
           <div className="bt-intro-card">
             <img className="bt-intro-logo" src={`${ASSETS}/logo.webp`} alt="" />
-            <h1>Bibliotech</h1>
-            <img className="bt-intro-logo" src={`${ASSETS}/logo.png`} alt="" />
             <h1>StudyManor</h1>
             <div className="bt-loading">
               <div className="bt-loading-bar">

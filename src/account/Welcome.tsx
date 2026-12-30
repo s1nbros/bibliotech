@@ -61,8 +61,6 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
       <nav className="ac-nav">
         <a className="ac-nav-brand" href="#top">
           <img src="/assets/library/logo.webp" alt="" />
-          <span>Bibliotech</span>
-          <img src="/assets/library/logo.png" alt="" />
           <span>StudyManor</span>
         </a>
         <div className="ac-nav-links">
@@ -128,8 +126,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
         </div>
         <div className="ac-hero-art">
           <div className="ac-hero-frame">
-            <img src="/assets/library/hero.webp" alt="The Bibliotech reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
-            <img src="/assets/library/hero.jpg" alt="The StudyManor reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
+            <img src="/assets/library/hero.webp" alt="The StudyManor reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
           </div>
           <div className="ac-float ac-float-a">
             <Icon name="flame" size={22} /> 12-day streak
