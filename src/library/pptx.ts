@@ -7,7 +7,7 @@
  */
 import type JSZip from "jszip";
 
-export type RenderedSlide = { image: Blob; title: string; notes: string; number: number };
+export type RenderedSlide = { image: Blob; title: string; notes: string; number: number; text: string };
 
 type RGBA = { r: number; g: number; b: number; a: number };
 type Theme = { colors: Record<string, string>; major: string; minor: string };
@@ -1474,7 +1474,12 @@ export async function renderPptx(zip: JSZip, progress: (done: number, total: num
     const image = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not draw a slide"))), "image/jpeg", 0.9),
     );
-    out.push({ image, title: textOf(kid(titleSp ?? null, "txBody")).replace(/\n/g, " "), notes, number: i + 1 });
+    // every text box on the slide, so search can find words on it
+    const text = kids(find(slide.doc, "spTree"), "sp")
+      .map((sp) => textOf(kid(sp, "txBody")))
+      .filter(Boolean)
+      .join("\n");
+    out.push({ image, title: textOf(kid(titleSp ?? null, "txBody")).replace(/\n/g, " "), notes, number: i + 1, text });
   }
   return out;
 }

@@ -6,7 +6,8 @@ export type PageSource = { id: string; name: string; at?: number };
  * made up (mouse or finger) rather than read from a stylus.
  */
 export type Stroke = { tool: "pen" | "marker"; color: string; size: number; pts: number[]; sim?: boolean };
-type Inked = { ink?: Stroke[] };
+/** ink: drawings on the page; text: words read from an uploaded page (a PDF's text layer), so search can find them. */
+type Inked = { ink?: Stroke[]; text?: string };
 export type TextPage = Inked & { id: string; kind: "text"; html: string; source?: PageSource };
 export type ImagePage = Inked & { id: string; kind: "image"; blob: Blob; caption?: string; source?: PageSource };
 export type SlidePage = Inked & {
@@ -23,6 +24,13 @@ export type HandoutItem = { blob: Blob; label?: string; notes?: string; aspect?:
 export type HandoutPage = Inked & { id: string; kind: "handout"; items: HandoutItem[]; source?: PageSource };
 export type Page = TextPage | ImagePage | SlidePage | HandoutPage;
 
+/**
+ * A flashcard. Cards move up a box each time they are answered right and come
+ * back after longer and longer gaps (box 0 is new or forgotten); due is the
+ * day it is next asked, as YYYY-MM-DD.
+ */
+export type Card = { id: string; front: string; back: string; box: number; due: string; createdAt: number };
+
 export type Book = {
   id: string;
   shelfId: string;
@@ -30,6 +38,7 @@ export type Book = {
   title: string;
   color: string;
   pages: Page[];
+  cards?: Card[];
   createdAt: number;
   updatedAt: number;
 };

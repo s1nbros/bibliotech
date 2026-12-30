@@ -6,6 +6,9 @@ import { uid } from "./db";
 import Ribbon from "./Ribbon";
 import { DEFAULT_INK, InkBar, InkLayer, strokeHit, strokePath, type InkSettings } from "./ink";
 import { Icon } from "../ui/Icon";
+import { CardsPanel, Practise } from "./Flashcards";
+import { isDue } from "./cards";
+import type { Card } from "./types";
 
 /** An uploaded file as the Files panel lists it: its pages, wherever they sit in the book. */
 type Upload = { key: string; name: string; ids: string[]; first: number; last: number; at?: number };
@@ -50,6 +53,9 @@ type Props = {
   onClose: () => void;
   onRename: () => void;
   onDelete: () => void;
+  /** Open at a page (an index into book.pages) or with the flashcards showing; a new n repeats it. */
+  goto?: { page?: number; cards?: boolean; n: number };
+  onSearch: () => void;
 };
 
 const FLIP_MS = 760;
@@ -90,7 +96,7 @@ function loadInk(): InkSettings {
   }
 }
 
-export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTitle, onSave, onClose, onRename, onDelete }: Props) {
+export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTitle, onSave, onClose, onRename, onDelete, goto, onSearch }: Props) {
   const [index, setIndex] = useState(0); // spread index (or page index in single mode)
   const [flip, setFlip] = useState<null | "next" | "prev">(null);
   const [editing, setEditing] = useState(false);
@@ -108,6 +114,10 @@ export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTi
   const [dragOver, setDragOver] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [confirmFile, setConfirmFile] = useState<string | null>(null);
+  const [cardsOpen, setCardsOpen] = useState(false);
+  const [cardSeed, setCardSeed] = useState("");
+  const [practising, setPractising] = useState<Card[] | null>(null);
+  const selectionRef = useRef("");
   const fileRef = useRef<HTMLInputElement>(null);
   const downOutside = useRef(false);
   const bookRef = useRef(book);
@@ -356,6 +366,18 @@ export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTi
     [per],
   );
 
+  // arriving from search: go to the page, or open the flashcards
+  const gotoDone = useRef(-1);
+  useEffect(() => {
+    if (!goto || goto.n === gotoDone.current) return;
+    gotoDone.current = goto.n;
+    if (goto.page !== undefined) jumpToPage(Math.min(goto.page, bookRef.current.pages.length - 1));
+    if (goto.cards) {
+      setCardSeed("");
+      setCardsOpen(true);
+    }
+  }, [goto, jumpToPage]);
+
   /* ------------------------------------------------------------ zoom and pan */
 
   const clampPan = useCallback((p: { x: number; y: number }, z: number) => {
@@ -456,6 +478,14 @@ export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTi
     bookRef.current = next;
     onSave(next);
   };
+
+  const commitCards = (cards: Card[]) => {
+    const next = { ...bookRef.current, cards, updatedAt: Date.now() };
+    bookRef.current = next;
+    onSave(next);
+  };
+  const cards = book.cards ?? [];
+  const dueNow = cards.filter((c) => isDue(c)).length;
 
   const editText = (id: string, html: string, now = false) => {
     window.clearTimeout(saveTimer.current);
@@ -914,6 +944,35 @@ export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTi
         </div>
         <div className="bt-reader-meta">
           {radio}
+          <button className="bt-linkish bt-reader-search" onClick={onSearch} title="Search your library (Ctrl+K)" aria-label="Search your library">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden>
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="M15.5 15.5 20 20" />
+            </svg>
+          </button>
+          <button
+            className={`bt-linkish ${cardsOpen ? "is-on" : ""}`}
+            onPointerDown={() => {
+              // words selected on a page become the answer of a new card
+              const sel = window.getSelection();
+              const inBook = sel?.anchorNode && (sel.anchorNode.parentElement?.closest(".bt-book-stage") ?? null);
+              selectionRef.current = inBook ? (sel?.toString().trim().slice(0, 2000) ?? "") : "";
+            }}
+            onClick={() => {
+              setCardSeed(selectionRef.current);
+              setCardsOpen((o) => !o);
+              setFilesOpen(false);
+            }}
+            aria-expanded={cardsOpen}
+            title="Flashcards for this book"
+          >
+            Cards
+            {dueNow > 0 ? (
+              <span className="bt-due-dot" aria-label={`, ${dueNow} to practise`}>{dueNow}</span>
+            ) : cards.length ? (
+              ` (${cards.length})`
+            ) : null}
+          </button>
           <div className="bt-files-wrap">
             <button
               className={`bt-linkish ${filesOpen ? "is-on" : ""}`}
@@ -981,6 +1040,26 @@ export default function Reader({ radio, limits, verifyPro, onPlan, book, shelfTi
           </button>
         </div>
       </header>
+
+      {cardsOpen && (
+        <CardsPanel
+          key={cardSeed}
+          bookTitle={book.title}
+          cards={cards}
+          seed={cardSeed}
+          onChange={commitCards}
+          onPractise={(all) => setPractising(all ? cards : cards.filter((c) => isDue(c)))}
+          onClose={() => setCardsOpen(false)}
+        />
+      )}
+      {practising && (
+        <Practise
+          items={practising.map((card) => ({ card, bookId: book.id, bookTitle: book.title }))}
+          title={book.title}
+          onRate={(_, card) => commitCards((bookRef.current.cards ?? []).map((c) => (c.id === card.id ? card : c)))}
+          onClose={() => setPractising(null)}
+        />
+      )}
 
       {editing && <Ribbon />}
       {drawing && (
