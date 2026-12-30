@@ -3,13 +3,21 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { loadTexture } from "./textures";
 
 /*
- * Four old masters, repainted in the room's own colours (made with
- * Higgsfield): Spitzweg's Bookworm and Friedrich's Wanderer either side of
- * the great window, Bruegel's Hunters in the Snow over the fire, and
- * Vermeer's Astronomer on an easel by the desk. The pictures load after the
- * room is up, so they never hold up the first view.
+ * Old masters repainted in the room's own colours (made with Higgsfield).
+ * Today one hangs in the hall: Bruegel's Hunters in the Snow, over the fire.
+ * The pictures load after the room is up, so they never hold up the first view.
  */
-export type ArtName = "bookworm" | "wanderer" | "hunters" | "astronomer";
+export type ArtName = "hunters";
+
+/** What the room says about each painting when you look at it up close. */
+export const ARTWORKS: Record<ArtName, { title: string; painter: string; year: string; about: string }> = {
+  hunters: {
+    title: "Hunters in the Snow",
+    painter: "Pieter Bruegel the Elder",
+    year: "1565",
+    about: "Three hunters come home over the hill with their dogs as the village below skates on the frozen ponds. One of a series of six paintings of the seasons; the original hangs in the Kunsthistorisches Museum, Vienna.",
+  },
+};
 
 const cache = new Map<ArtName, Promise<THREE.Texture | null>>();
 function artTexture(base: string, name: ArtName) {
@@ -50,6 +58,12 @@ export function framedPainting(base: string, name: ArtName, w: number, h: number
     bar(0.025, h + 2 * lip, 0.03, s * (w / 2 + lip + 0.005), 0, depth + 0.012);
   }
   g.add(new THREE.Mesh(mergeGeometries(parts)!, gilt()));
+  // an invisible face over the whole frame, to click on
+  const hit = new THREE.Mesh(new THREE.PlaneGeometry(ow, oh), new THREE.MeshBasicMaterial({ visible: false }));
+  hit.position.z = depth + 0.03;
+  hit.userData.painting = name;
+  g.add(hit);
+  g.userData.hit = hit;
   // a dark liner between frame and canvas
   const linerMesh = new THREE.Mesh(new THREE.BoxGeometry(w + 2 * lip, h + 2 * lip, 0.04), liner());
   linerMesh.position.z = 0.03;
@@ -112,38 +126,5 @@ export function framedPainting(base: string, name: ArtName, w: number, h: number
     wash.userData.noShadow = true;
     g.add(wash);
   }
-  return g;
-}
-
-/** A painter's easel holding a framed canvas, standing on the floor at y = 0 and facing +z. */
-export function easelWithPainting(base: string, name: ArtName, wood: THREE.Material, w = 1.2, h = 1.6) {
-  const g = new THREE.Group();
-  const tilt = 0.14;
-  const legH = h + 1.6;
-  const leg = (x: number, z: number, rx: number, rz: number) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, legH, 0.06), wood);
-    m.position.set(x, legH / 2 - 0.02, z);
-    m.rotation.set(rx, 0, rz);
-    g.add(m);
-  };
-  leg(-w * 0.42, 0.05, -tilt, 0.1);
-  leg(w * 0.42, 0.05, -tilt, -0.1);
-  leg(0, -0.55, 0.32, 0);
-  // the ledge the canvas rests on, and a cross bar
-  const ledgeY = 0.95;
-  const ledge = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.06, 0.16), wood);
-  ledge.position.set(0, ledgeY, 0.05 - ledgeY * Math.tan(tilt) + 0.08);
-  g.add(ledge);
-  const cross = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 0.05, 0.05), wood);
-  cross.position.set(0, ledgeY + h + 0.05, 0.05 - (ledgeY + h) * Math.tan(tilt) + 0.02);
-  g.add(cross);
-
-  const pic = framedPainting(base, name, w, h, false);
-  const holder = new THREE.Group();
-  holder.position.set(0, ledgeY + 0.03, 0.05 - ledgeY * Math.tan(tilt) + 0.04);
-  holder.rotation.x = -tilt;
-  pic.position.y = h / 2 + 0.14;
-  holder.add(pic);
-  g.add(holder);
   return g;
 }

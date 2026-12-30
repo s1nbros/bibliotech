@@ -1592,6 +1592,7 @@
   gap: 7px;
 }
 .bt-ui-dark,
+.bt-art-veil,
 .bt-search,
 .bt-cards,
 .bt-practise,
@@ -2279,5 +2280,116 @@
   }
   .bt-shelf-actions .bt-rename-shelf {
     white-space: nowrap;
+  }
+}
+
+/* ---- a painting from the hall, up close ---- */
+.bt-art-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(10, 7, 5, 0.82);
+  backdrop-filter: blur(3px);
+  animation: bt-art-fade 0.25s ease-out both;
+}
+.bt-art {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(220px, 300px);
+  align-items: center;
+  gap: 32px;
+  max-width: min(1180px, 100%);
+  max-height: 100%;
+  margin: 0;
+}
+.bt-art-frame {
+  padding: 14px;
+  border-radius: 3px;
+  background: linear-gradient(140deg, #e7c47a, #a8772f 45%, #d9b260 70%, #8c6126);
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.6), inset 0 0 0 2px rgba(60, 35, 10, 0.5);
+}
+.bt-art-frame img {
+  display: block;
+  max-width: min(820px, 62vw);
+  max-height: calc(100dvh - 110px);
+  border: 3px solid #2a1a10;
+}
+.bt-art-caption {
+  color: var(--u-text);
+}
+.bt-art-caption h2 {
+  margin: 0 0 6px;
+  font-family: var(--serif-display);
+  font-size: 38px;
+  font-weight: 600;
+  line-height: 1.05;
+  color: #f6ecd6;
+}
+.bt-art-by {
+  margin: 0 0 16px;
+  font-family: var(--serif-display);
+  font-style: italic;
+  font-size: 21px;
+  color: var(--brass);
+}
+.bt-art-about {
+  margin: 0 0 14px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: rgba(242, 234, 223, 0.8);
+}
+.bt-art-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--u-soft);
+}
+.bt-art-close {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--u-line-hi);
+  border-radius: 50%;
+  background: var(--u-bg);
+  color: var(--u-text);
+  cursor: pointer;
+}
+.bt-art-close:hover {
+  border-color: var(--u-brass);
+}
+@keyframes bt-art-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 760px) {
+  .bt-art {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    justify-items: center;
+    overflow-y: auto;
+  }
+  .bt-art-frame {
+    padding: 8px;
+  }
+  .bt-art-frame img {
+    max-width: 100%;
+    max-height: 52dvh;
+  }
+  .bt-art-caption {
+    text-align: center;
+  }
+  .bt-art-caption h2 {
+    font-size: 30px;
+  }
+  .bt-art-close {
+    top: 0;
+    right: 0;
   }
 }

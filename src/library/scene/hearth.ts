@@ -206,6 +206,11 @@ export function makeHearth(oak: THREE.Material) {
   pool.rotation.x = -Math.PI / 2;
   pool.position.set(0, 0.024, 1.95);
   root.add(pool);
+  // Only the fire itself is a way to sit down: an invisible box over the opening.
+  const fire = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.95, 0.7), new THREE.MeshBasicMaterial({ visible: false }));
+  fire.position.set(0, 1.2, 0.75);
+  root.add(fire);
+
   const seating = readingArea("hearth", oak);
   seating.root.position.z = 3.5;
   root.add(seating.root);
@@ -228,5 +233,5 @@ export function makeHearth(oak: THREE.Material) {
     }
     return 0.88 + 0.068 * Math.sin(t * 9.1) + 0.044 * Math.sin(t * 16.7 + 1.3) + 0.027 * Math.sin(t * 31.3);
   }
-  return { root, animate };
+  return { root, animate, fire };
 }

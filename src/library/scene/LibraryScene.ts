@@ -9,7 +9,7 @@ import type { ShelfView } from "../types";
 import { BOOKS_PER_ROW, STARTER_CASES } from "../topics";
 import { areaAt, carpet, deskChair, readingArea, type Area } from "./readingAreas";
 import { HEARTH_PICTURE, makeHearth } from "./hearth";
-import { easelWithPainting, framedPainting } from "./paintings";
+import { ARTWORKS, framedPainting, type ArtName } from "./paintings";
 import { drapes } from "./drapes";
 import { makeStatue } from "./statues";
 import { daylightAt, localHours, NIGHT_LIGHT, type Daylight } from "./daylight";
@@ -219,8 +219,6 @@ function computeLayout(n: number): Layout {
   places.set("desk", place(0, front + 0.2));
   places.set("tree", place(-3.0, front - 0.1));
   places.set("globe", place(3.3, front + 0.6));
-  // Vermeer's Astronomer on an easel, by the globe
-  places.set("easel", place(3.1, front - 1.9, -0.45));
   places.set("plant", place(-(HW - GAL_D - 0.6), ZB + 0.8));
   places.set("plant2", place(HW - GAL_D - 0.6, ZB + 0.8));
 
@@ -252,6 +250,7 @@ export type SceneCallbacks = {
   /** The card reader on the reading desk was clicked. */
   onReaderClick: () => void;
   onHearthClick: () => void;
+  onPaintingClick: (name: ArtName) => void;
 };
 
 /** What the reader's library card shows when it is swiped in the room. */
@@ -410,6 +409,7 @@ export class LibraryScene {
   private focusLight!: THREE.PointLight;
   private fireLight = new THREE.PointLight("#ff903b", 0, 6, 1.65);
   private hearth: ReturnType<typeof makeHearth> | null = null;
+  private paintingHits: THREE.Mesh[] = [];
   private reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   private snowfalls: Snowfall[] = [];
   private windowBays = new Map<number, THREE.Group>();
@@ -768,6 +768,7 @@ export class LibraryScene {
         const pic = framedPainting(this.assetBase, "hunters", 2.4, 1.8);
         pic.position.set(0, HEARTH_PICTURE.y, HEARTH_PICTURE.z);
         this.hearth.root.add(pic);
+        this.paintingHits.push(pic.userData.hit as THREE.Mesh);
       }
       obj = this.hearth.root;
     } else if (kind === "win") {
@@ -794,7 +795,6 @@ export class LibraryScene {
     } else if (kind === "desk") obj = this.makeDesk();
     else if (kind === "tree") obj = this.makeTree();
     else if (kind === "globe") obj = this.makeGlobe();
-    else if (kind === "easel") obj = easelWithPainting(this.assetBase, "astronomer", this.woodMaterial("#8a5530", [1, 1], 0.5));
     else if (kind === "plant" || kind === "plant2") obj = this.makePlant();
     if (obj) {
       enableShadows(obj);
@@ -1104,19 +1104,13 @@ export class LibraryScene {
 
     this.addWindow(g);
 
-    // bookcases either side of the window, with a painting above each:
-    // Spitzweg's Bookworm on the left, Friedrich's Wanderer on the right
+    // tall bookcases either side of the window, up to the frieze
     const side = HW - GAL_D - w / 2 - 0.55;
-    const caseH = 4.5;
     for (const s of [-1, 1]) {
       const cx = s * (w / 2 + 0.35 + side / 2);
       const holder = new THREE.Group();
       holder.position.x = cx;
-      this.caseFrame(holder, side, caseH, 0.5, 0, 0.27, 5, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
-      const pw = Math.min(1.56, side - 0.4);
-      const pic = framedPainting(this.assetBase, s < 0 ? "bookworm" : "wanderer", pw, (pw * 4) / 3);
-      pic.position.set(0, caseH + 0.55 + (pw * 4) / 6 + 0.2, 0.02);
-      holder.add(pic);
+      this.caseFrame(holder, side, WALL_H - 1.3, 0.5, 0, 0.27, 10, s > 0 ? 401 : 809, PAINT.case, PAINT.caseDark);
       g.add(holder);
     }
 
@@ -2952,8 +2946,10 @@ export class LibraryScene {
         false,
       );
       const first = hits[0];
-      if (this.mode === "hall" && this.hearth?.root.parent) {
-        const fire = this.raycaster.intersectObject(this.hearth.root, true)[0];
+      if (this.mode === "hall" && this.hearth?.root.parent && this.hearth.root.visible) {
+        const art = this.raycaster.intersectObjects(this.paintingHits, false)[0];
+        if (art && (!first || art.distance < first.distance)) return { painting: art.object.userData.painting as ArtName };
+        const fire = this.raycaster.intersectObject(this.hearth.fire, false)[0];
         if (fire && (!first || fire.distance < first.distance)) return { hearth: true as const };
       }
       if (first) {
@@ -2994,7 +2990,12 @@ export class LibraryScene {
     }
     const hit = this.pick(e.clientX, e.clientY);
     this.readerHovered = Boolean(hit && "device" in hit);
-    if (hit && "hearth" in hit) {
+    if (hit && "painting" in hit && hit.painting) {
+      this.setHoveredCase(null);
+      const art = ARTWORKS[hit.painting];
+      this.cb.onHover({ label: `${art.title} · ${art.painter} · click to look closer`, x: e.clientX, y: e.clientY });
+      this.renderer.domElement.style.cursor = "zoom-in";
+    } else if (hit && "hearth" in hit) {
       this.setHoveredCase(null);
       this.cb.onHover({ label: "Sit by the fire", x: e.clientX, y: e.clientY });
       this.renderer.domElement.style.cursor = "pointer";
@@ -3047,7 +3048,10 @@ export class LibraryScene {
     }
     if (this.mode !== "hall" && this.mode !== "shelf") return;
     const hit = this.pick(e.clientX, e.clientY);
-    if (hit && "hearth" in hit) {
+    if (hit && "painting" in hit && hit.painting) {
+      this.cb.onHover(null);
+      this.cb.onPaintingClick(hit.painting);
+    } else if (hit && "hearth" in hit) {
       this.cb.onHearthClick();
     } else if (hit && "device" in hit) {
       this.readerHovered = false;
