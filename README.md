@@ -16,6 +16,9 @@ A cozy 3D winter library for study materials. Every bookcase is a subject (Physi
 - **Friends**: add friends by username or library card number, accept requests, and compare streaks.
 - Icons, the scan film and the card reader's 3D model (`public/assets/library/card-reader.glb`, made with Higgsfield from a frame of the scan film) are generated art in `public/assets/icons` and `public/assets/library`; the site uses no emoji.
 - The room screen shows only the room, your profile button and the bookcases; streak, XP, gifts, friends and log out are in the profile.
+- **Day and night**: the window and the room's light follow your own clock: a pink winter dawn, bright afternoon sun, an orange sunset, a violet dusk and a lamplit night (the "Winter night" gift keeps it night all day). Add `?time=17.5` to the address to preview another hour.
+- **Install as an app**: "Install the app" on the welcome page or "Install Bibliotech as an app" in your profile puts it on the home screen or desktop with its own icon (on iPhone and iPad it shows the Share → Add to Home Screen steps).
+- **Fast loading**: a loading screen shows the instant the page arrives; the room's code and pictures start downloading straight away (pictures are WebP), the book reader loads only once the room is up, and a service worker (`public/sw.js`) keeps the app's files on the device so later visits open quickly, even offline.
 - Books and uploads are stored privately in the browser (IndexedDB). Accounts keep the card, streak, XP, gifts and friends online.
 
 ## Run locally
@@ -57,5 +60,7 @@ The publishable key is meant to be public. Signed-in readers can see each other'
 - `src/library/importers.ts`: turns PDF / PPTX / DOCX / images / text into pages
 - `src/library/db.ts`: IndexedDB storage
 - `src/library/Ribbon.tsx`: the Word-style formatting ribbon
+- `src/library/scene/daylight.ts`: the room's light through the day
+- `src/app/`: installing as an app and the service worker registration (`public/sw.js`, `public/manifest.webmanifest`, `public/icons/`)
 - `src/account/`: welcome page, log in / sign up (email or Google), library card, gift shop and friends (`service.ts` talks to Supabase or the guest card)
 - `supabase/schema.sql`: database tables, security rules and functions

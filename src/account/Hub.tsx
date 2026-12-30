@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { account, accountsEnabled, balance, liveStreak, type Friend, type Reader } from "./service";
 import { CardFace } from "./LibraryCard";
 import { Icon } from "../ui/Icon";
+import InstallButton from "../app/InstallButton";
 import { GIFTS, addDays, levelFor, today, type GiftId } from "./gifts";
 
 export type HubTab = "card" | "gifts" | "friends";
@@ -87,6 +88,7 @@ export default function Hub(props: Props) {
           {tab === "gifts" && <GiftsTab {...props} />}
           {tab === "friends" && <FriendsTab {...props} />}
         </div>
+        <InstallButton className="ac-btn ac-btn-soft ac-btn-sm bt-install-row" label="Install Bibliotech as an app" />
         <footer className="ac-drawer-foot">
           {reader.guest ? (
             accountsEnabled ? (

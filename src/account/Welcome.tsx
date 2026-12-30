@@ -1,3 +1,4 @@
+import InstallButton from "../app/InstallButton";
 import type { Reader } from "./service";
 import { liveStreak } from "./service";
 import { CardFace } from "./LibraryCard";
@@ -59,7 +60,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
     <div className="ac-welcome">
       <nav className="ac-nav">
         <a className="ac-nav-brand" href="#top">
-          <img src="/assets/library/logo.png" alt="" />
+          <img src="/assets/library/logo.webp" alt="" />
           <span>Bibliotech</span>
         </a>
         <div className="ac-nav-links">
@@ -121,10 +122,11 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
               ? `Card ${reader.cardNo} · ${liveStreak(reader)}-day streak`
               : "No account needed to try it. Your books stay private in this browser."}
           </p>
+          <InstallButton className="bt-install-link" label="Install the app" />
         </div>
         <div className="ac-hero-art">
           <div className="ac-hero-frame">
-            <img src="/assets/library/hero.jpg" alt="The Bibliotech reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
+            <img src="/assets/library/hero.webp" alt="The Bibliotech reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
           </div>
           <div className="ac-float ac-float-a">
             <Icon name="flame" size={22} /> 12-day streak

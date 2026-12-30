@@ -2573,3 +2573,52 @@
 .ac-auth-secondary:hover {
   background: rgba(255, 255, 255, 0.05);
 }
+
+/* ---- Install as an app ---- */
+.bt-install-ico {
+  flex: none;
+}
+.bt-install-row {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 10px 18px 12px;
+}
+.bt-install-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: #c9a45c;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: rgba(201, 164, 92, 0.4);
+  text-underline-offset: 3px;
+}
+.bt-install-link:hover {
+  text-decoration-color: currentColor;
+}
+.bt-install-help {
+  width: min(400px, 100%);
+}
+.bt-install-steps {
+  margin: 4px 0 20px;
+  padding-left: 22px;
+  display: grid;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--a-text);
+}
+.bt-install-steps svg {
+  vertical-align: -3px;
+  margin: 0 4px;
+  color: #c9a45c;
+}

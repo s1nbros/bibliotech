@@ -46,7 +46,7 @@ export function CardFace({ reader, compact = false }: { reader: Reader; compact?
   return (
     <div className={`ac-card ${compact ? "is-compact" : ""}`}>
       <div className="ac-card-top">
-        <img src="/assets/library/logo.png" alt="" />
+        <img src="/assets/library/logo.webp" alt="" />
         <div>
           <span className="ac-card-kicker">Bibliotech</span>
           <span className="ac-card-title">Reading room card</span>
