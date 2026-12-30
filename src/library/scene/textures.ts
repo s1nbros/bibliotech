@@ -539,7 +539,7 @@ export function friezeTexture(): THREE.Texture {
 }
 
 /** Leaded lights for the great window: diamond panes, warm glass, colour in the head. */
-export function leadedGlassTexture(): THREE.Texture {
+export function leadedGlassTexture(index: number): THREE.Texture {
   const W = 512;
   const H = 1024;
   const { c, ctx } = canvas(W, H);
@@ -547,24 +547,59 @@ export function leadedGlassTexture(): THREE.Texture {
   // faint warm tint over most of the glass, so the view shows through
   ctx.fillStyle = "rgba(255,220,160,0.16)";
   ctx.fillRect(0, 0, W, H);
-  // stained glass in the head of the window
-  const tints = ["rgba(190,40,40,0.55)", "rgba(40,80,170,0.55)", "rgba(230,170,40,0.55)", "rgba(40,120,70,0.5)"];
-  const step = 32;
-  for (let y = 0; y < H * 0.36; y += step) {
-    for (let x = 0; x < W; x += step) {
-      ctx.fillStyle = tints[(Math.floor(x / step) * 7 + Math.floor(y / step) * 3) % tints.length];
-      ctx.beginPath();
-      ctx.moveTo(x + step / 2, y);
-      ctx.lineTo(x + step, y + step / 2);
-      ctx.lineTo(x + step / 2, y + step);
-      ctx.lineTo(x, y + step / 2);
-      ctx.fill();
-    }
+  // The rose is centred on the stone tracery. The lower panes stay clear for the snow.
+  const [ink, gem, light] = [
+    ["#172d55", "#28777a", "#8fc7c0"],
+    ["#442042", "#923f47", "#e79a68"],
+    ["#173b42", "#277756", "#98cda4"],
+  ][index % 3];
+  ctx.save();
+  ctx.globalAlpha = 0.88;
+  ctx.fillStyle = ink;
+  ctx.fillRect(0, 0, W, 359);
+  ctx.strokeStyle = "#efbe68";
+  ctx.lineWidth = 3;
+  ctx.translate(W / 2, 185);
+  for (let i = 0; i < 24; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, -72);
+    ctx.lineTo(-16, -123);
+    ctx.lineTo(0, -163);
+    ctx.lineTo(16, -123);
+    ctx.closePath();
+    ctx.fillStyle = i % 2 ? gem : light;
+    ctx.fill();
+    ctx.stroke();
+    ctx.rotate(Math.PI / 12);
   }
+  ctx.fillStyle = "#ffca62";
+  for (let i = 0; i < 6; i++) {
+    ctx.beginPath();
+    ctx.ellipse(45, 0, 25, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.rotate(Math.PI / 3);
+  }
+  ctx.restore();
+  ctx.fillStyle = "#f4c477";
+  for (let i = 0; i < 16; i++) {
+    const x = 16 + i * 32;
+    ctx.beginPath();
+    ctx.moveTo(x, 336);
+    ctx.lineTo(x + 13, 357);
+    ctx.lineTo(x, 378);
+    ctx.lineTo(x - 13, 357);
+    ctx.fill();
+  }
+  ctx.fillRect(0, 383, W, 4);
+  const frost = ctx.createLinearGradient(0, H - 140, 0, H);
+  frost.addColorStop(0, "rgba(213,234,255,0)");
+  frost.addColorStop(1, "rgba(236,245,255,.55)");
+  ctx.fillStyle = frost;
+  ctx.fillRect(0, H - 140, W, 140);
   // the leading: a diamond lattice
-  ctx.strokeStyle = "rgba(40,30,22,0.85)";
+  ctx.strokeStyle = "rgba(40,30,22,0.54)";
   ctx.lineWidth = 2.5;
-  const d = 40;
+  const d = 52;
   for (let k = -H; k < W + H; k += d) {
     ctx.beginPath();
     ctx.moveTo(k, 0);

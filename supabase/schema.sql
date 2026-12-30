@@ -1,4 +1,4 @@
--- Bibliotech: accounts, library cards, daily streaks, the gift shop and friends.
+-- StudyManor: accounts, library cards, daily streaks, the gift shop and friends.
 --
 -- Run this once in your Supabase project: Dashboard > SQL Editor > New query,
 -- paste the whole file, Run. It is safe to run again: it replaces the

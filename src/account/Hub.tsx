@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { account, accountsEnabled, balance, liveStreak, type Friend, type Reader } from "./service";
+import { PlanCard, type Plan } from "./Plan";
+import Sharing, { type Room } from "./Sharing";
 import { CardFace } from "./LibraryCard";
 import { Icon } from "../ui/Icon";
 import InstallButton from "../app/InstallButton";
@@ -9,6 +11,8 @@ export type HubTab = "card" | "gifts" | "friends";
 
 type Props = {
   tab: HubTab;
+  room: Room;
+  plan: Plan;
   reader: Reader;
   onTab: (t: HubTab) => void;
   onClose: () => void;
@@ -86,7 +90,7 @@ export default function Hub(props: Props) {
         <div className="ac-drawer-body">
           {tab === "card" && <CardTab {...props} />}
           {tab === "gifts" && <GiftsTab {...props} />}
-          {tab === "friends" && <FriendsTab {...props} />}
+          {tab === "friends" && <FriendsTab key={reader.id} {...props} />}
         </div>
         <InstallButton className="ac-btn ac-btn-soft ac-btn-sm bt-install-row" label="Install Bibliotech as an app" />
         <footer className="ac-drawer-foot">
@@ -154,7 +158,7 @@ export function beep(ok: boolean) {
   }
 }
 
-function CardTab({ reader, onScanInRoom }: Props) {
+function CardTab({ reader, onScanInRoom, plan, room, onAuth }: Props) {
   const day = today();
   const scannedToday = reader.lastVisit === day;
 
@@ -170,6 +174,7 @@ function CardTab({ reader, onScanInRoom }: Props) {
 
   return (
     <div className="ac-cardtab">
+      <PlanCard key={reader.id} reader={reader} plan={plan} shelves={room.shelves.length} onAuth={onAuth} />
       <div className="ac-cardtab-face">
         <CardFace reader={reader} compact />
       </div>
@@ -227,7 +232,7 @@ function CardTab({ reader, onScanInRoom }: Props) {
 /* Gift shop                                                           */
 /* ------------------------------------------------------------------ */
 
-function GiftsTab({ reader, buy, night, onNight }: Props) {
+function GiftsTab({ reader, buy, night, onNight, plan }: Props) {
   const [busy, setBusy] = useState<GiftId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [just, setJust] = useState<GiftId | null>(null);
@@ -277,7 +282,7 @@ function GiftsTab({ reader, buy, night, onNight }: Props) {
                   <span className="ac-owned">Owned</span>
                 )
               ) : (
-                <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={short > 0 || busy !== null} onClick={() => void purchase(g.id)} title={short > 0 ? `${short} more XP needed` : undefined}>
+                <button className="ac-btn ac-btn-primary ac-btn-sm" disabled={short > 0 || busy !== null || (g.id === "cases" && !plan.pro)} onClick={() => void purchase(g.id)} title={short > 0 ? `${short} more XP needed` : undefined}>
                   {busy === g.id ? <span className="ac-spin" aria-hidden /> : null}
                   <Icon name="xp" size={16} /> {g.cost}
                 </button>
@@ -294,7 +299,7 @@ function GiftsTab({ reader, buy, night, onNight }: Props) {
 /* Friends                                                             */
 /* ------------------------------------------------------------------ */
 
-function FriendsTab({ reader, onAuth }: Props) {
+function FriendsTab({ reader, onAuth, room }: Props) {
   const [list, setList] = useState<Friend[] | null>(null);
   const [handle, setHandle] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -318,7 +323,7 @@ function FriendsTab({ reader, onAuth }: Props) {
       <div className="ac-empty">
         <Icon name="wave" size={40} />
         <strong>Friends need an account</strong>
-        <p>Sign up to add friends by username or card number, and see each other's streaks.</p>
+        <p>Sign up to add friends by username or card number, share books and compare streaks.</p>
         {accountsEnabled ? (
           <button className="ac-btn ac-btn-primary" onClick={() => onAuth("signup")}>
             Sign up free
@@ -413,6 +418,8 @@ function FriendsTab({ reader, onAuth }: Props) {
           ))}
         </>
       )}
+
+      {list && <Sharing readerId={reader.id} friends={friends} room={room} />}
 
       <h4 className="ac-h4">Streak leaderboard</h4>
       {list === null ? (

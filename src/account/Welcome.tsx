@@ -62,6 +62,8 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
         <a className="ac-nav-brand" href="#top">
           <img src="/assets/library/logo.webp" alt="" />
           <span>Bibliotech</span>
+          <img src="/assets/library/logo.png" alt="" />
+          <span>StudyManor</span>
         </a>
         <div className="ac-nav-links">
           <a href="#features">Features</a>
@@ -96,7 +98,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
             Your study materials, shelved in a <em>winter library</em>.
           </h1>
           <p>
-            Bibliotech turns your notes, slides and textbooks into books on the shelves of a cosy reading room. Pick a
+            StudyManor turns your notes, slides and textbooks into books on the shelves of a cosy reading room. Pick a
             book, turn its pages, write in it, and come back every day to keep your streak.
           </p>
           <div className="ac-hero-cta">
@@ -120,13 +122,14 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           <p className="ac-hero-fine">
             {signedIn
               ? `Card ${reader.cardNo} · ${liveStreak(reader)}-day streak`
-              : "No account needed to try it. Your books stay private in this browser."}
+              : "Free includes 4 shelves, 3 books per shelf and 15 pages per book. No account needed to try it."}
           </p>
           <InstallButton className="bt-install-link" label="Install the app" />
         </div>
         <div className="ac-hero-art">
           <div className="ac-hero-frame">
             <img src="/assets/library/hero.webp" alt="The Bibliotech reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
+            <img src="/assets/library/hero.jpg" alt="The StudyManor reading room: a galleried library hall with bookcases, reading tables and a tall winter window" />
           </div>
           <div className="ac-float ac-float-a">
             <Icon name="flame" size={22} /> 12-day streak
@@ -135,7 +138,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
             <Icon name="xp" size={22} /> +45 XP today
           </div>
           <div className="ac-float ac-float-c">
-            <Icon name="book" size={22} /> Physics · 8 books
+            <Icon name="book" size={22} /> Physics · 3 books
           </div>
         </div>
       </header>
@@ -185,8 +188,7 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
           <span className="ac-eyebrow">Friends</span>
           <h2>Study alongside your friends</h2>
           <p>
-            Add friends by username or by the number on their library card. See who has checked in today and who has
-            the longest streak, and keep each other going.
+            Add friends by username or by the number on their library card. Compare streaks and send each other a copy of a book, a bookshelf or your entire library.
           </p>
           {!signedIn && (
             <button className="ac-btn ac-btn-primary" onClick={() => onAuth("signup")}>
@@ -215,8 +217,8 @@ export default function Welcome({ reader, ready, progress, onEnter, onAuth, onSi
       </section>
 
       <footer className="ac-foot">
-        <span>© {new Date().getFullYear()} Bibliotech</span>
-        <span>Books and uploads stay in your browser. Accounts keep your card, streak, gifts and friends.</span>
+        <span>© {new Date().getFullYear()} StudyManor</span>
+        <span>Books and uploads stay in your browser unless you send a copy to a friend.</span>
       </footer>
     </div>
   );
